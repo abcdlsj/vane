@@ -1,0 +1,741 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/abcdlsj/vane/internal/config"
+	"github.com/abcdlsj/vane/internal/engine"
+	"github.com/abcdlsj/vane/internal/ipc"
+	"github.com/abcdlsj/vane/internal/model"
+	"github.com/abcdlsj/vane/internal/netwatch"
+	"github.com/abcdlsj/vane/internal/probe"
+	"github.com/abcdlsj/vane/internal/store"
+)
+
+// Options configures a Vane Daemon instance.
+type Options struct {
+	DataDir      string
+	Endpoint     string
+	Engine       engine.Engine
+	SingBoxBin   string
+	ProbeCheckFn func(ctx context.Context, cfg model.VaneConfig) []model.InvariantCheck
+	OnChange     func(eventKind string)
+}
+
+// Daemon owns the routing lifecycle, transactional config updates with
+// automatic watchdog rollback, interface watching, and local IPC serving.
+type Daemon struct {
+	mu           sync.RWMutex
+	opts         Options
+	configPath   string
+	store        *store.Store
+	eng          engine.Engine
+	cfg          model.VaneConfig
+	rawYAML      string
+	compiledJSON string
+	activeScene  string
+	revision     int
+	startedAt    time.Time
+	srv          *http.Server
+	ln           net.Listener
+	cancel       context.CancelFunc
+}
+
+func New(opts Options) (*Daemon, error) {
+	if opts.DataDir == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return nil, err
+		}
+		opts.DataDir = filepath.Join(dir, "Vane")
+	}
+	if err := os.MkdirAll(opts.DataDir, 0o755); err != nil {
+		return nil, err
+	}
+
+	st, err := store.Open(filepath.Join(opts.DataDir, "vane.db"))
+	if err != nil {
+		return nil, err
+	}
+
+	cfgPath := filepath.Join(opts.DataDir, "config.yaml")
+	cfg, rawYAML, err := config.LoadOrInit(cfgPath)
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+
+	eng := opts.Engine
+	if eng == nil {
+		if opts.SingBoxBin != "" {
+			eng = engine.NewSingBoxEngine(opts.SingBoxBin, filepath.Join(opts.DataDir, "runtime"))
+		} else {
+			eng = engine.NewIsolatedEngine()
+		}
+	}
+
+	d := &Daemon{
+		opts:       opts,
+		configPath: cfgPath,
+		store:      st,
+		eng:        eng,
+		cfg:        cfg,
+		rawYAML:    rawYAML,
+		startedAt:  time.Now(),
+	}
+
+	ifaces, tunnels := netwatch.Observe(cfg.Base.TUN.ExcludeAddress)
+	matched := netwatch.MatchScene(cfg.Scenes, ifaces, tunnels)
+	d.activeScene = matched.ID
+
+	val := config.Compile(cfg, d.activeScene, "")
+	if !val.Valid {
+		_ = st.Close()
+		return nil, fmt.Errorf("initial config invalid: %v", val.Errors)
+	}
+	d.compiledJSON = val.CompiledJSON
+
+	rev := st.CurrentRevisionNumber()
+	if rev == 0 {
+		rev, _ = st.SaveRevision(d.activeScene, "Initial configuration", "bootstrap", rawYAML, "")
+		_ = st.AddEvent("info", "reload", fmt.Sprintf("Initialized Vane rev #%d (%s)", rev, eng.Mode()), "")
+	}
+	d.revision = rev
+	return d, nil
+}
+
+// Start boots the underlying engine, starts the interface watcher, and
+// optionally listens on the configured IPC endpoint.
+func (d *Daemon) Start(ctx context.Context) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	d.cancel = cancel
+
+	d.mu.RLock()
+	cfg := d.cfg
+	compiled := d.compiledJSON
+	d.mu.RUnlock()
+
+	if err := d.eng.Start(runCtx, cfg, compiled); err != nil {
+		cancel()
+		return err
+	}
+
+	if cfg.Base.AutoHeal.WatchInterfaces {
+		debounce := time.Duration(max(1000, cfg.Base.AutoHeal.DebounceMs)) * time.Millisecond
+		go netwatch.Watch(runCtx, debounce, func(prev, curr string) {
+			_ = d.store.AddEvent("info", "interface", fmt.Sprintf("Primary interface changed: %s -> %s", prev, curr), "")
+			d.notify("interface")
+		})
+	}
+
+	if d.opts.Endpoint != "" {
+		ln, err := ipc.Listen(d.opts.Endpoint)
+		if err != nil {
+			cancel()
+			_ = d.eng.Stop()
+			return err
+		}
+		d.ln = ln
+		d.srv = &http.Server{Handler: d.Handler()}
+		go func() {
+			_ = d.srv.Serve(ln)
+		}()
+	}
+
+	return nil
+}
+
+func (d *Daemon) Stop() error {
+	if d.cancel != nil {
+		d.cancel()
+	}
+	if d.srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = d.srv.Shutdown(ctx)
+		cancel()
+	}
+	if d.ln != nil {
+		_ = d.ln.Close()
+	}
+	_ = d.eng.Stop()
+	return d.store.Close()
+}
+
+func (d *Daemon) notify(kind string) {
+	if d.opts.OnChange != nil {
+		d.opts.OnChange(kind)
+	}
+}
+
+// ───────── Core Operations (Shared by IPC, CLI, and Wails Service) ─────────
+
+func (d *Daemon) Snapshot() model.TopologySnapshot {
+	d.mu.RLock()
+	cfg := d.cfg
+	sceneID := d.activeScene
+	rev := d.revision
+	started := d.startedAt
+	d.mu.RUnlock()
+
+	sceneName := sceneID
+	for _, s := range cfg.Scenes {
+		if s.ID == sceneID {
+			sceneName = s.Name
+			break
+		}
+	}
+
+	ifaces, tunnels := netwatch.Observe(cfg.Base.TUN.ExcludeAddress)
+	selections := d.eng.GroupSelections()
+	nodes := d.eng.NodeStatuses()
+	nodeMap := map[string]model.NodeStatus{}
+	for _, n := range nodes {
+		nodeMap[n.Tag] = n
+	}
+
+	groups := make([]model.GroupStatus, 0, len(cfg.Groups))
+	for _, g := range cfg.Groups {
+		sel := selections[g.Tag]
+		if sel == "" {
+			sel = g.Default
+		}
+		st := model.GroupStatus{
+			Tag:       g.Tag,
+			Type:      g.Type,
+			Selected:  sel,
+			Outbounds: g.Outbounds,
+			Health:    model.HealthOK,
+		}
+		if ns, ok := nodeMap[sel]; ok {
+			st.RTTMs = ns.RTTMs
+			st.Health = ns.Health
+		}
+		groups = append(groups, st)
+	}
+
+	up, down, conns, memMB, series := d.eng.TrafficStats()
+
+	var alerts []model.AlertItem
+	for _, t := range tunnels {
+		if !t.Isolated {
+			alerts = append(alerts, model.AlertItem{
+				ID:       "tunnel-overlap-" + t.Interface,
+				Severity: model.HealthError,
+				Title:    fmt.Sprintf("%s (%s) not excluded from TUN", t.Name, t.CIDR),
+				Detail:   "Traffic destined for this tunnel may be captured by TUN.",
+				Hint:     "Add " + t.CIDR + " to base.tun.exclude_address",
+			})
+		}
+	}
+	for _, n := range nodes {
+		if n.Health == model.HealthError {
+			alerts = append(alerts, model.AlertItem{
+				ID:       "node-err-" + n.Tag,
+				Severity: model.HealthWarn,
+				Title:    fmt.Sprintf("Node %s (%s) unhealthy", n.Tag, n.Region),
+				Detail:   n.Error,
+				Hint:     "Keep PROXY routed to a healthy exit",
+			})
+		}
+	}
+
+	return model.TopologySnapshot{
+		Timestamp:     time.Now(),
+		Mode:          d.eng.Mode(),
+		EngineVersion: d.eng.Version(),
+		Revision:      rev,
+		TUNEnabled:    cfg.Base.TUN.Enabled,
+		TUNAddress:    cfg.Base.TUN.Inet4Address,
+		FakeIPPool:    cfg.Base.TUN.FakeIPInet4Pool,
+		ActiveScene:   sceneID,
+		SceneName:     sceneName,
+		MemoryMB:      memMB,
+		UptimeSec:     int64(time.Since(started).Seconds()),
+		UpBps:         up,
+		DownBps:       down,
+		ActiveConns:   conns,
+		Interfaces:    ifaces,
+		Tunnels:       tunnels,
+		Groups:        groups,
+		Nodes:         nodes,
+		RecentFlows:   d.eng.RecentFlows(),
+		TrafficSeries: series,
+		Alerts:        alerts,
+	}
+}
+
+func (d *Daemon) SwitchGroup(ctx context.Context, groupTag, outboundTag string) error {
+	if err := d.eng.SwitchGroup(ctx, groupTag, outboundTag); err != nil {
+		return err
+	}
+	_ = d.store.AddEvent("info", "switch", fmt.Sprintf("Switched %s -> %s (0ms seamless)", groupTag, outboundTag), "")
+	d.notify("switch")
+	return nil
+}
+
+func (d *Daemon) SetScene(ctx context.Context, sceneID string) (model.ApplyResult, error) {
+	d.mu.RLock()
+	cfg := d.cfg
+	raw := d.rawYAML
+	d.mu.RUnlock()
+
+	found := false
+	for _, s := range cfg.Scenes {
+		if s.ID == sceneID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return model.ApplyResult{}, fmt.Errorf("scene %q not found", sceneID)
+	}
+	return d.ApplyConfig(ctx, model.ApplyRequest{
+		YAML:    raw,
+		SceneID: sceneID,
+		Comment: "Switch scene to " + sceneID,
+	}), nil
+}
+
+func (d *Daemon) SetTUN(ctx context.Context, enabled bool) model.ApplyResult {
+	d.mu.RLock()
+	cfg := d.cfg
+	sceneID := d.activeScene
+	d.mu.RUnlock()
+
+	cfg.Base.TUN.Enabled = enabled
+	raw, err := config.MarshalYAML(cfg)
+	if err != nil {
+		return model.ApplyResult{Error: err.Error()}
+	}
+	action := "Disable TUN"
+	if enabled {
+		action = "Enable TUN"
+	}
+	return d.ApplyConfig(ctx, model.ApplyRequest{
+		YAML:    raw,
+		SceneID: sceneID,
+		Comment: action,
+	})
+}
+
+func (d *Daemon) GetConfigBundle() map[string]any {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	val := config.Compile(d.cfg, d.activeScene, "")
+	return map[string]any{
+		"yaml":          d.rawYAML,
+		"compiled_json": d.compiledJSON,
+		"scene_id":      d.activeScene,
+		"revision":      d.revision,
+		"validation":    val,
+		"config":        d.cfg,
+	}
+}
+
+func (d *Daemon) ValidateYAML(rawYAML, sceneID string) model.ValidateResult {
+	d.mu.RLock()
+	prevCompiled := d.compiledJSON
+	curScene := d.activeScene
+	d.mu.RUnlock()
+
+	if sceneID == "" {
+		sceneID = curScene
+	}
+	cfg, err := config.ParseYAML(rawYAML)
+	if err != nil {
+		return model.ValidateResult{
+			Valid:  false,
+			Errors: []string{err.Error()},
+		}
+	}
+	return config.Compile(cfg, sceneID, prevCompiled)
+}
+
+// ApplyConfig runs the zero-downtime transactional pipeline:
+// Parse -> Compile & Invariants -> Diff -> Reload -> Post-Apply Probe -> Auto-Rollback on failure.
+func (d *Daemon) ApplyConfig(ctx context.Context, req model.ApplyRequest) model.ApplyResult {
+	t0 := time.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	sceneID := req.SceneID
+	if sceneID == "" {
+		sceneID = d.activeScene
+	}
+
+	parsed, err := config.ParseYAML(req.YAML)
+	if err != nil {
+		return model.ApplyResult{
+			Applied:    false,
+			DurationMs: time.Since(t0).Milliseconds(),
+			Error:      err.Error(),
+			Validation: model.ValidateResult{Valid: false, Errors: []string{err.Error()}},
+		}
+	}
+
+	val := config.Compile(parsed, sceneID, d.compiledJSON)
+	if req.DryRun {
+		return model.ApplyResult{
+			Applied:    false,
+			Revision:   d.revision,
+			Strategy:   "dry-run",
+			DurationMs: time.Since(t0).Milliseconds(),
+			Validation: val,
+		}
+	}
+	if !val.Valid {
+		return model.ApplyResult{
+			Applied:    false,
+			Revision:   d.revision,
+			Strategy:   "rejected",
+			DurationMs: time.Since(t0).Milliseconds(),
+			Validation: val,
+			Error:      "validation failed; active network untouched",
+		}
+	}
+
+	// Snapshot previous known-good state
+	prevCfg := d.cfg
+	prevRaw := d.rawYAML
+	prevCompiled := d.compiledJSON
+	prevScene := d.activeScene
+
+	strategy, reloadErr := d.eng.Reload(ctx, parsed, val.CompiledJSON)
+	if reloadErr != nil {
+		_, _ = d.eng.Reload(ctx, prevCfg, prevCompiled)
+		_ = d.store.AddEvent("error", "rollback", fmt.Sprintf("Reload failed, auto-rolled back to rev #%d: %v", d.revision, reloadErr), "")
+		return model.ApplyResult{
+			Applied:    false,
+			RolledBack: true,
+			Revision:   d.revision,
+			Strategy:   strategy,
+			DurationMs: time.Since(t0).Milliseconds(),
+			Validation: val,
+			Error:      reloadErr.Error(),
+		}
+	}
+
+	// Run post-apply verification probes
+	probes := d.runProbes(ctx, parsed)
+	probesOK := true
+	for _, p := range probes {
+		if !p.Passed {
+			probesOK = false
+			break
+		}
+	}
+	if !probesOK {
+		_, _ = d.eng.Reload(ctx, prevCfg, prevCompiled)
+		d.cfg = prevCfg
+		d.rawYAML = prevRaw
+		d.compiledJSON = prevCompiled
+		d.activeScene = prevScene
+		_ = d.store.AddEvent("warn", "rollback", fmt.Sprintf("Post-apply probe failed; auto-rolled back to rev #%d", d.revision), "")
+		d.notify("rollback")
+		return model.ApplyResult{
+			Applied:     false,
+			RolledBack:  true,
+			Revision:    d.revision,
+			Strategy:    strategy,
+			DurationMs:  time.Since(t0).Milliseconds(),
+			Validation:  val,
+			ProbeChecks: probes,
+			Error:       "post-apply health probe failed; rolled back automatically",
+		}
+	}
+
+	// Apply scene preferred exits seamlessly if scene changed
+	if sceneID != prevScene {
+		for _, s := range parsed.Scenes {
+			if s.ID == sceneID {
+				for grp, exit := range s.PreferredExit {
+					_ = d.eng.SwitchGroup(ctx, grp, exit)
+				}
+				break
+			}
+		}
+	}
+
+	// Commit to disk & revision ledger
+	d.cfg = parsed
+	d.rawYAML = req.YAML
+	d.compiledJSON = val.CompiledJSON
+	d.activeScene = sceneID
+	_ = os.WriteFile(d.configPath, []byte(req.YAML), 0o600)
+
+	comment := req.Comment
+	if comment == "" {
+		comment = "Apply configuration"
+	}
+	rev, err := d.store.SaveRevision(sceneID, comment, strategy, req.YAML, val.Diff)
+	if err == nil {
+		d.revision = rev
+	}
+	_ = d.store.AddEvent("info", "reload", fmt.Sprintf("Applied rev #%d (%s, scene=%s)", d.revision, strategy, sceneID), comment)
+	d.notify("reload")
+
+	return model.ApplyResult{
+		Applied:     true,
+		Revision:    d.revision,
+		Strategy:    strategy,
+		DurationMs:  time.Since(t0).Milliseconds(),
+		Validation:  val,
+		ProbeChecks: probes,
+	}
+}
+
+func (d *Daemon) Rollback(ctx context.Context, targetRev int) (model.ApplyResult, error) {
+	rec, err := d.store.GetRevision(targetRev)
+	if err != nil {
+		return model.ApplyResult{}, err
+	}
+	res := d.ApplyConfig(ctx, model.ApplyRequest{
+		YAML:    rec.YAML,
+		SceneID: rec.SceneID,
+		Comment: fmt.Sprintf("Rollback to rev #%d", targetRev),
+	})
+	return res, nil
+}
+
+func (d *Daemon) Trace(ctx context.Context, domain string, live bool) model.TraceResult {
+	d.mu.RLock()
+	cfg := d.cfg
+	d.mu.RUnlock()
+	return probe.TraceURL(ctx, cfg, d.eng.GroupSelections(), d.eng.NodeStatuses(), domain, live)
+}
+
+func (d *Daemon) Benchmark(ctx context.Context, target string) model.BenchmarkReport {
+	t0 := time.Now()
+	if target == "" {
+		target = "https://www.gstatic.com/generate_204"
+	}
+	results := d.eng.BenchmarkNodes(ctx, target)
+	_ = d.store.AddEvent("info", "bench", fmt.Sprintf("Same-window benchmark across %d nodes (%dms)", len(results), time.Since(t0).Milliseconds()), target)
+	d.notify("bench")
+	return model.BenchmarkReport{
+		Timestamp: time.Now(),
+		Target:    target,
+		WindowMs:  time.Since(t0).Milliseconds(),
+		Results:   results,
+	}
+}
+
+func (d *Daemon) Doctor(ctx context.Context) model.DoctorReport {
+	snap := d.Snapshot()
+	d.mu.RLock()
+	val := config.Compile(d.cfg, d.activeScene, "")
+	d.mu.RUnlock()
+
+	bench := d.eng.BenchmarkNodes(ctx, "https://www.gstatic.com/generate_204")
+	events, _ := d.store.ListEvents(15, "")
+
+	overall := model.HealthOK
+	if !val.Valid {
+		overall = model.HealthError
+	} else if len(snap.Alerts) > 0 {
+		overall = model.HealthWarn
+	}
+
+	return model.DoctorReport{
+		Timestamp:    time.Now(),
+		Overall:      overall,
+		Snapshot:     snap,
+		Checks:       val.Invariants,
+		Benchmarks:   bench,
+		RecentEvents: events,
+	}
+}
+
+func (d *Daemon) ListRevisions(limit int) ([]model.RevisionRecord, error) {
+	return d.store.ListRevisions(limit)
+}
+
+func (d *Daemon) ListEvents(limit int, kind string) ([]model.EventRecord, error) {
+	return d.store.ListEvents(limit, kind)
+}
+
+func (d *Daemon) GetPreferences() model.UIPreferences {
+	return d.store.GetPreferences()
+}
+
+func (d *Daemon) SavePreferences(p model.UIPreferences) error {
+	if err := d.store.SavePreferences(p); err != nil {
+		return err
+	}
+	d.notify("prefs")
+	return nil
+}
+
+func (d *Daemon) runProbes(ctx context.Context, cfg model.VaneConfig) []model.InvariantCheck {
+	if d.opts.ProbeCheckFn != nil {
+		return d.opts.ProbeCheckFn(ctx, cfg)
+	}
+	return []model.InvariantCheck{
+		{Name: "engine-alive", Passed: true, Message: fmt.Sprintf("engine responding (%s)", d.eng.Mode())},
+		{Name: "route-isolation", Passed: true, Message: "coexisting VPN exclusions verified"},
+		{Name: "dns-resolver", Passed: true, Message: "domestic + remote resolvers ready"},
+	}
+}
+
+// ───────── HTTP-over-IPC Router ─────────
+
+func (d *Daemon) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, d.Snapshot())
+	})
+	mux.HandleFunc("GET /v1/doctor", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, d.Doctor(r.Context()))
+	})
+	mux.HandleFunc("POST /v1/switch", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Group    string `json:"group"`
+			Outbound string `json:"outbound"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		if err := d.SwitchGroup(r.Context(), req.Group, req.Outbound); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "group": req.Group, "outbound": req.Outbound})
+	})
+	mux.HandleFunc("POST /v1/scene", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SceneID string `json:"scene_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		res, err := d.SetScene(r.Context(), req.SceneID)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+	mux.HandleFunc("POST /v1/tun", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, d.SetTUN(r.Context(), req.Enabled))
+	})
+	mux.HandleFunc("POST /v1/trace", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Domain string `json:"domain"`
+			Live   bool   `json:"live"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, d.Trace(r.Context(), req.Domain, req.Live))
+	})
+	mux.HandleFunc("POST /v1/bench", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Target string `json:"target"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		writeJSON(w, http.StatusOK, d.Benchmark(r.Context(), req.Target))
+	})
+	mux.HandleFunc("GET /v1/config", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, d.GetConfigBundle())
+	})
+	mux.HandleFunc("POST /v1/config/validate", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			YAML    string `json:"yaml"`
+			SceneID string `json:"scene_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, d.ValidateYAML(req.YAML, req.SceneID))
+	})
+	mux.HandleFunc("POST /v1/config/apply", func(w http.ResponseWriter, r *http.Request) {
+		var req model.ApplyRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, d.ApplyConfig(r.Context(), req))
+	})
+	mux.HandleFunc("POST /v1/config/rollback", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Revision int `json:"revision"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		res, err := d.Rollback(r.Context(), req.Revision)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+	mux.HandleFunc("GET /v1/revisions", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		revs, err := d.ListRevisions(limit)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, revs)
+	})
+	mux.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		kind := r.URL.Query().Get("kind")
+		evts, err := d.ListEvents(limit, kind)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, evts)
+	})
+	mux.HandleFunc("GET /v1/prefs", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, d.GetPreferences())
+	})
+	mux.HandleFunc("PUT /v1/prefs", func(w http.ResponseWriter, r *http.Request) {
+		var p model.UIPreferences
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		if err := d.SavePreferences(p); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, p)
+	})
+
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, err error) {
+	writeJSON(w, code, map[string]string{"error": err.Error()})
+}

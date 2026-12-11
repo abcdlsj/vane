@@ -1,0 +1,210 @@
+export type HealthState = 'ok' | 'warn' | 'error' | 'standby'
+
+export interface InterfaceInfo {
+  name: string
+  kind: string
+  status: string
+  ipv4?: string
+  ipv6?: string
+  mac?: string
+  primary: boolean
+  speed_mbps?: number
+  note?: string
+  cidrs?: string[]
+}
+
+export interface CoexistTunnel {
+  name: string
+  interface: string
+  cidr: string
+  isolated: boolean
+  status: HealthState
+}
+
+export interface NodeStatus {
+  tag: string
+  type: string
+  region: string
+  server: string
+  port: number
+  rtt_ms: number
+  jitter_ms: number
+  loss_pct: number
+  health: HealthState
+  history_ms: number[]
+  active_group?: string
+  last_tested: string
+  error?: string
+}
+
+export interface GroupStatus {
+  tag: string
+  type: string
+  selected: string
+  outbounds: string[]
+  rtt_ms: number
+  health: HealthState
+}
+
+export interface FlowRecord {
+  id: string
+  host: string
+  port: number
+  network: string
+  process?: string
+  rule: string
+  group: string
+  exit: string
+  upload_bytes: number
+  download_bytes: number
+  latency_ms: number
+  status_code?: number
+  started_at: string
+}
+
+export interface TrafficPoint {
+  ts: number
+  up_bps: number
+  down_bps: number
+}
+
+export interface AlertItem {
+  id: string
+  severity: HealthState
+  title: string
+  detail: string
+  hint?: string
+}
+
+export interface TopologySnapshot {
+  timestamp: string
+  mode: 'sing-box' | 'isolated'
+  engine_version: string
+  revision: number
+  tun_enabled: boolean
+  tun_address: string
+  fake_ip_pool: string
+  active_scene: string
+  scene_name: string
+  memory_mb: number
+  uptime_sec: number
+  up_bps: number
+  down_bps: number
+  active_conns: number
+  interfaces: InterfaceInfo[]
+  tunnels: CoexistTunnel[]
+  groups: GroupStatus[]
+  nodes: NodeStatus[]
+  recent_flows: FlowRecord[]
+  traffic_series: TrafficPoint[]
+  alerts: AlertItem[]
+}
+
+export interface InvariantCheck {
+  name: string
+  passed: boolean
+  message: string
+}
+
+export interface ValidateResult {
+  valid: boolean
+  errors?: string[]
+  warnings?: string[]
+  invariants: InvariantCheck[]
+  compiled_json?: string
+  diff?: string
+}
+
+export interface ApplyResult {
+  applied: boolean
+  rolled_back: boolean
+  revision: number
+  strategy: string
+  duration_ms: number
+  validation: ValidateResult
+  probe_checks?: InvariantCheck[]
+  error?: string
+}
+
+export interface ConfigBundle {
+  yaml: string
+  compiled_json: string
+  scene_id: string
+  revision: number
+  validation: ValidateResult
+  config: {
+    scenes: Array<{ id: string; name: string }>
+  }
+}
+
+export interface TraceResult {
+  domain: string
+  timestamp: string
+  resolved_ip?: string
+  dns_server?: string
+  matched_rule: string
+  group: string
+  exit: string
+  exit_region?: string
+  status_code: number
+  dns_ms: number
+  tcp_ms: number
+  tls_ms: number
+  ttfb_ms: number
+  total_ms: number
+  error?: string
+}
+
+export interface BenchNodeResult {
+  tag: string
+  type: string
+  region: string
+  rtt_ms: number
+  jitter_ms: number
+  ttfb_ms: number
+  loss_pct: number
+  health: HealthState
+  qos_suspect: boolean
+  error?: string
+}
+
+export interface BenchmarkReport {
+  timestamp: string
+  target: string
+  window_ms: number
+  results: BenchNodeResult[]
+}
+
+export interface DoctorReport {
+  timestamp: string
+  overall: HealthState
+  snapshot: TopologySnapshot
+  checks: InvariantCheck[]
+  benchmarks: BenchNodeResult[]
+  recent_events: EventRecord[]
+}
+
+export interface RevisionRecord {
+  revision: number
+  timestamp: string
+  scene_id: string
+  comment: string
+  strategy: string
+  active: boolean
+  diff?: string
+}
+
+export interface EventRecord {
+  id: number
+  timestamp: string
+  level: string
+  kind: string
+  message: string
+  meta?: string
+}
+
+export interface UIPreferences {
+  theme: 'system' | 'light' | 'dark'
+  font: 'system' | 'geist'
+  language: 'en' | 'zh'
+}

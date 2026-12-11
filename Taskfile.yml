@@ -1,0 +1,40 @@
+version: '3'
+
+vars:
+  APP_NAME: "vane-desktop"
+  BIN_DIR: "bin"
+
+tasks:
+  icons:
+    desc: Generate appicon (.svg, .png, .icns, .ico) and retina tray icons
+    cmds:
+      - python3 scripts/generate-icons.py
+
+  frontend:
+    desc: Typecheck and build the React + Vite frontend
+    dir: frontend
+    cmds:
+      - npm run build
+
+  build:cli:
+    desc: Build standalone vaned daemon and vane CLI
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - go build -trimpath -ldflags="-w -s" -o {{.BIN_DIR}}/vaned ./cmd/vaned
+      - go build -trimpath -ldflags="-w -s" -o {{.BIN_DIR}}/vane ./cmd/vane
+
+  build:desktop:
+    desc: Build the Wails v3 desktop app (includes embedded frontend & tray icons)
+    deps: [frontend]
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - CGO_ENABLED=1 go build -tags production -trimpath -ldflags="-w -s" -o {{.BIN_DIR}}/{{.APP_NAME}} ./cmd/desktop
+
+  build:all:
+    desc: Build icons, frontend, daemon, CLI, and desktop binary
+    deps: [icons, build:cli, build:desktop]
+
+  test:
+    desc: Run all isolated Go unit and integration tests
+    cmds:
+      - go test -v ./...

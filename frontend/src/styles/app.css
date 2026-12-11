@@ -1,0 +1,120 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  --bg-canvas: #FFFFFF;
+  --bg-sidebar: #F6F6F4;
+  --bg-subtle: #F2F2EF;
+  --bg-hover: rgba(20, 20, 22, 0.042);
+  --bg-active: #FFFFFF;
+
+  --line: rgba(20, 20, 22, 0.085);
+  --line-strong: rgba(20, 20, 22, 0.16);
+
+  --fg: #141416;
+  --fg-2: #5F5F66;
+  --fg-3: #95959D;
+
+  --ok: #15803D;
+  --ok-soft: rgba(21, 128, 61, 0.10);
+  --ai: #2563EB;
+  --ai-soft: rgba(37, 99, 235, 0.10);
+  --teal: #0F766E;
+  --warn: #B45309;
+  --warn-soft: rgba(180, 83, 9, 0.10);
+  --err: #B91C1C;
+  --err-soft: rgba(185, 28, 28, 0.10);
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #141416;
+  --bg-sidebar: #0F0F11;
+  --bg-subtle: #1C1C20;
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-active: #1F1F24;
+
+  --line: rgba(255, 255, 255, 0.085);
+  --line-strong: rgba(255, 255, 255, 0.16);
+
+  --fg: #EFEFF2;
+  --fg-2: #9B9BA4;
+  --fg-3: #63636C;
+
+  --ok: #34D399;
+  --ok-soft: rgba(52, 211, 153, 0.13);
+  --ai: #60A5FA;
+  --ai-soft: rgba(96, 165, 250, 0.14);
+  --teal: #2DD4BF;
+  --warn: #FBBF24;
+  --warn-soft: rgba(251, 191, 36, 0.13);
+  --err: #F87171;
+  --err-soft: rgba(248, 113, 113, 0.14);
+}
+
+[data-font="geist"] {
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-mono: "Geist Mono Variable", "SF Mono", ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background: var(--bg-canvas);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.drag-region {
+  --wails-draggable: drag;
+  -webkit-app-region: drag;
+}
+
+.no-drag {
+  --wails-draggable: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+/* Subtle flow pulse along active topology rails */
+@keyframes vaneFlow {
+  from { stroke-dashoffset: 36; }
+  to { stroke-dashoffset: 0; }
+}
+
+.rail-pulse {
+  stroke-dasharray: 4 32;
+  stroke-linecap: round;
+  animation: vaneFlow 2.4s linear infinite;
+}
+
+/* Scrollbar refinement */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 999px;
+}

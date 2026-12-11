@@ -1,0 +1,10 @@
+version: '3'
+
+info:
+  companyName: "abcdlsj"
+  productName: "Vane"
+  productIdentifier: "com.abcdlsj.vane"
+  description: "Calm, observable network routing console and CLI powered by sing-box"
+  copyright: "(c) 2026, abcdlsj"
+  comments: "https://github.com/abcdlsj/vane"
+  version: "0.1.0"

@@ -1,0 +1,100 @@
+import type {
+  ApplyResult,
+  BenchmarkReport,
+  ConfigBundle,
+  DoctorReport,
+  EventRecord,
+  RevisionRecord,
+  TopologySnapshot,
+  TraceResult,
+  UIPreferences,
+  ValidateResult,
+} from './types'
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...init,
+  })
+  const text = await res.text()
+  if (!res.ok) {
+    let msg = text
+    try {
+      const j = JSON.parse(text)
+      if (j.error) msg = j.error
+    } catch {
+      // keep raw text
+    }
+    throw new Error(msg || `HTTP ${res.status}`)
+  }
+  return text ? (JSON.parse(text) as T) : ({} as T)
+}
+
+export const api = {
+  status: () => request<TopologySnapshot>('/v1/status'),
+  doctor: () => request<DoctorReport>('/v1/doctor'),
+  switchGroup: (group: string, outbound: string) =>
+    request('/v1/switch', { method: 'POST', body: JSON.stringify({ group, outbound }) }),
+  setScene: (scene_id: string) =>
+    request<ApplyResult>('/v1/scene', { method: 'POST', body: JSON.stringify({ scene_id }) }),
+  setTUN: (enabled: boolean) =>
+    request<ApplyResult>('/v1/tun', { method: 'POST', body: JSON.stringify({ enabled }) }),
+  trace: (domain: string, live: boolean) =>
+    request<TraceResult>('/v1/trace', { method: 'POST', body: JSON.stringify({ domain, live }) }),
+  bench: (target = 'https://www.gstatic.com/generate_204') =>
+    request<BenchmarkReport>('/v1/bench', { method: 'POST', body: JSON.stringify({ target }) }),
+  getConfig: () => request<ConfigBundle>('/v1/config'),
+  validateConfig: (yaml: string, scene_id?: string) =>
+    request<ValidateResult>('/v1/config/validate', {
+      method: 'POST',
+      body: JSON.stringify({ yaml, scene_id }),
+    }),
+  applyConfig: (yaml: string, comment: string, dry_run = false, scene_id?: string) =>
+    request<ApplyResult>('/v1/config/apply', {
+      method: 'POST',
+      body: JSON.stringify({ yaml, comment, dry_run, scene_id }),
+    }),
+  rollbackConfig: (revision: number) =>
+    request<ApplyResult>('/v1/config/rollback', {
+      method: 'POST',
+      body: JSON.stringify({ revision }),
+    }),
+  revisions: (limit = 20) => request<RevisionRecord[]>(`/v1/revisions?limit=${limit}`),
+  events: (limit = 40, kind = '') =>
+    request<EventRecord[]>(`/v1/events?limit=${limit}&kind=${encodeURIComponent(kind)}`),
+  getPrefs: () => request<UIPreferences>('/v1/prefs'),
+  savePrefs: (prefs: UIPreferences) =>
+    request<UIPreferences>('/v1/prefs', { method: 'PUT', body: JSON.stringify(prefs) }),
+  openMainWindow: (tab?: string) =>
+    fetch(`/api/window/show-main${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`, { method: 'POST' }).catch(() => {}),
+  reportPopoverHeight: (height: number) =>
+    fetch('/api/popover/height', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ height }),
+    }).catch(() => {}),
+}
+
+export function formatBytesPerSec(bps: number): string {
+  if (!bps || bps <= 0) return '0 B/s'
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s']
+  let v = bps
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`
+}
+
+export function formatBytes(b: number): string {
+  if (!b || b <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let v = b
+  let i = 0
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`
+}

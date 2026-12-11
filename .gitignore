@@ -1,0 +1,26 @@
+# Binaries & build artifacts
+bin/
+dist/
+*.app/
+*.dmg
+*.exe
+*.msi
+
+# Frontend
+frontend/node_modules/
+frontend/dist/*
+!frontend/dist/.gitkeep
+frontend/.vite/
+
+# Runtime & local state
+*.db
+*.db-wal
+*.db-shm
+*.sock
+*.log
+
+# OS & Editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

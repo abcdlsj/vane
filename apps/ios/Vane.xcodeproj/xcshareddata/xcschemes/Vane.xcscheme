@@ -49,6 +49,20 @@
                ReferencedContainer = "container:Vane.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "C069E20BA5130AD914617183"
+               BuildableName = "VaneWidgets.appex"
+               BlueprintName = "VaneWidgets"
+               ReferencedContainer = "container:Vane.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

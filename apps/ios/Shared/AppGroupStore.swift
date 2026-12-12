@@ -7,6 +7,7 @@ public enum AppGroupStore {
     private static let configFilename = "vane-config.json"
     private static let compiledFilename = "sing-box.json"
     private static let statusFilename = "tunnel-status.json"
+    private static let widgetStateFilename = "widget-state.json"
 
     public static var containerURL: URL {
         if let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier) {
@@ -68,5 +69,22 @@ public enum AppGroupStore {
     public static func loadTunnelStatus() -> TunnelStatusSnapshot? {
         guard let data = try? Data(contentsOf: statusFileURL) else { return nil }
         return try? JSONDecoder().decode(TunnelStatusSnapshot.self, from: data)
+    }
+
+    public static var widgetStateFileURL: URL {
+        containerURL.appendingPathComponent(widgetStateFilename)
+    }
+
+    public static func saveWidgetState(_ snapshot: WidgetStateSnapshot) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? data.write(to: widgetStateFileURL, options: .atomic)
+    }
+
+    public static func loadWidgetState() -> WidgetStateSnapshot {
+        guard let data = try? Data(contentsOf: widgetStateFileURL),
+              let snap = try? JSONDecoder().decode(WidgetStateSnapshot.self, from: data) else {
+            return .placeholder
+        }
+        return snap
     }
 }

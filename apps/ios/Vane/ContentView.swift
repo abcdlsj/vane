@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var controller: TunnelController
 
     var body: some View {
@@ -31,5 +32,8 @@ struct ContentView: View {
         }
         .tint(VanePalette.fg)
         .preferredColorScheme(controller.preferredColorScheme)
+        .onChange(of: scenePhase) { _, newPhase in
+            controller.handleScenePhase(newPhase)
+        }
     }
 }

@@ -53,6 +53,21 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler()
     }
 
+    /// iOS power-management hook: pause background probes & flush idle buffers when the device sleeps
+    /// so the cellular/Wi-Fi radio can return to deep idle immediately.
+    override func sleep(completionHandler: @escaping () -> Void) {
+        #if canImport(Libbox)
+        boxService?.pause()
+        #endif
+        completionHandler()
+    }
+
+    override func wake() {
+        #if canImport(Libbox)
+        boxService?.wake()
+        #endif
+    }
+
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
         guard let req = try? JSONDecoder().decode(TunnelIPCRequest.self, from: messageData) else {
             completionHandler?(nil)

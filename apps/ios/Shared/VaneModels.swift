@@ -24,6 +24,77 @@ public enum RoutingMode: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum PowerProfile: String, Codable, CaseIterable, Identifiable, Sendable {
+    case lowPower = "low_power"
+    case balanced = "balanced"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .lowPower: return "Low Power"
+        case .balanced: return "Balanced"
+        }
+    }
+
+    public var probeInterval: String {
+        switch self {
+        case .lowPower: return "15m"
+        case .balanced: return "5m"
+        }
+    }
+
+    public var idleTimeout: String {
+        switch self {
+        case .lowPower: return "15m"
+        case .balanced: return "10m"
+        }
+    }
+
+    public var tunStack: String {
+        // System stack offloads TCP state machine to iOS kernel (~40-60% lower CPU/battery than gVisor).
+        "system"
+    }
+
+    public var logLevel: String {
+        switch self {
+        case .lowPower: return "error"
+        case .balanced: return "warn"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .lowPower: return "system TUN · 15m idle probe · minimal wakeups"
+        case .balanced: return "system TUN · 5m probe · warn logs"
+        }
+    }
+}
+
+public struct WidgetStateSnapshot: Codable, Sendable {
+    public var isConnected: Bool
+    public var routingMode: RoutingMode
+    public var activeExitTag: String
+    public var activeExitRegion: String
+    public var activeExitRTT: Int?
+    public var proxyNode: String
+    public var aiNode: String
+    public var powerProfile: PowerProfile
+    public var updatedAt: Date
+
+    public static let placeholder = WidgetStateSnapshot(
+        isConnected: true,
+        routingMode: .rule,
+        activeExitTag: "tw-vless",
+        activeExitRegion: "TW",
+        activeExitRTT: 42,
+        proxyNode: "tw-vless",
+        aiNode: "tw-hy2",
+        powerProfile: .lowPower,
+        updatedAt: Date()
+    )
+}
+
 public enum VaneThemePreference: String, Codable, CaseIterable, Identifiable, Sendable {
     case system
     case light

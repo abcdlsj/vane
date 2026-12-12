@@ -34,12 +34,16 @@ targets:
     dependencies:
       - target: VaneTunnel
         embed: true
+      - target: VaneWidgets
+        embed: true
 
   VaneTunnel:
     type: app-extension
     platform: iOS
     sources:
       - path: Shared
+        excludes:
+          - VaneAppIntents.swift
       - path: VaneTunnel
     settings:
       base:
@@ -47,6 +51,21 @@ targets:
         PRODUCT_NAME: VaneTunnel
         INFOPLIST_FILE: VaneTunnel/Info.plist
         CODE_SIGN_ENTITLEMENTS: VaneTunnel/VaneTunnel.entitlements
+        SKIP_INSTALL: "YES"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+
+  VaneWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: VaneWidgets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abcdlsj.vane.widgets
+        PRODUCT_NAME: VaneWidgets
+        INFOPLIST_FILE: VaneWidgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: VaneWidgets/VaneWidgets.entitlements
         SKIP_INSTALL: "YES"
         APPLICATION_EXTENSION_API_ONLY: "YES"
 
@@ -70,6 +89,7 @@ schemes:
       targets:
         Vane: all
         VaneTunnel: all
+        VaneWidgets: all
         VaneTests: [test]
     run:
       config: Debug

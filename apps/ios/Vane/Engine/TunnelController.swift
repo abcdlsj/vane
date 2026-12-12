@@ -3,6 +3,7 @@ import NetworkExtension
 import Observation
 import SwiftUI
 import UIKit
+import WidgetKit
 
 enum VaneTab: String, CaseIterable, Identifiable {
     case console
@@ -39,9 +40,12 @@ final class TunnelController {
     var compileResult: CompileResult
     var activeSceneID: String
     var routingMode: RoutingMode = .rule
+    var powerProfile: PowerProfile = .lowPower
+    var isSystemLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     var themePreference: VaneThemePreference = .system
     var onDemandEnabled: Bool = false
     var trustedSSIDs: [String] = ["Home-5G"]
+    var isAppForeground: Bool = true
 
     var isConnected: Bool = false
     var isTransitioning: Bool = false
@@ -84,7 +88,15 @@ final class TunnelController {
         let loaded = AppGroupStore.loadConfig()
         self.config = loaded
         self.activeSceneID = loaded.scenes.first?.id ?? "home"
-        self.compileResult = VaneConfigCompiler.compile(config: loaded, sceneID: loaded.scenes.first?.id, mode: .rule)
+        let savedPower = AppGroupStore.defaults.string(forKey: "vane.powerProfile")
+            .flatMap(PowerProfile.init(rawValue:)) ?? .lowPower
+        self.powerProfile = savedPower
+        self.compileResult = VaneConfigCompiler.compile(
+            config: loaded,
+            sceneID: loaded.scenes.first?.id,
+            mode: .rule,
+            powerProfile: savedPower
+        )
         self.clashClient = ClashAPIClient(address: loaded.clashAPI)
 
         for group in loaded.groups {
@@ -99,6 +111,21 @@ final class TunnelController {
 
         seedBaselineMetrics()
         applyLaunchArguments()
+        syncWidgetSnapshot()
+
+        NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isSystemLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+                if self.isSystemLowPowerMode && self.powerProfile != .lowPower {
+                    self.setPowerProfile(.lowPower)
+                }
+            }
+        }
 
         Task {
             await loadTunnelManager()
@@ -165,6 +192,7 @@ final class TunnelController {
                 self.isTransitioning = false
                 self.isConnected = true
                 self.connectedSeconds = max(1, self.connectedSeconds)
+                self.syncWidgetSnapshot()
                 self.startTelemetryLoop()
             }
             return
@@ -176,6 +204,7 @@ final class TunnelController {
                 try mgr.connection.startVPNTunnel()
                 self.isConnected = true
                 self.isTransitioning = false
+                self.syncWidgetSnapshot()
                 self.startTelemetryLoop()
             } catch {
                 self.isTransitioning = false
@@ -198,6 +227,68 @@ final class TunnelController {
         connectedSeconds = 0
         currentUpBps = 0
         currentDownBps = 0
+        syncWidgetSnapshot()
+    }
+
+    func setPowerProfile(_ profile: PowerProfile) {
+        guard powerProfile != profile else { return }
+        powerProfile = profile
+        AppGroupStore.defaults.set(profile.rawValue, forKey: "vane.powerProfile")
+        recompile()
+        syncWidgetSnapshot()
+        sendIPC(TunnelIPCRequest(command: .reloadConfig))
+    }
+
+    /// Stops all UI/telemetry polling immediately when the app leaves the foreground
+    /// so Vane causes zero background CPU or radio wakeups.
+    func handleScenePhase(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            isAppForeground = true
+            let snap = AppGroupStore.loadWidgetState()
+            if snap.routingMode != routingMode {
+                routingMode = snap.routingMode
+            }
+            if isConnected {
+                startTelemetryLoop()
+            }
+        case .inactive, .background:
+            isAppForeground = false
+            telemetryTask?.cancel()
+            telemetryTask = nil
+            syncWidgetSnapshot()
+        @unknown default:
+            break
+        }
+    }
+
+    func addTrustedSSID(_ ssid: String) {
+        let trimmed = ssid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trustedSSIDs.contains(trimmed) else { return }
+        trustedSSIDs.append(trimmed)
+    }
+
+    func removeTrustedSSID(_ ssid: String) {
+        trustedSSIDs.removeAll { $0 == ssid }
+    }
+
+    func syncWidgetSnapshot() {
+        let snap = WidgetStateSnapshot(
+            isConnected: isConnected,
+            routingMode: routingMode,
+            activeExitTag: activeExitTag,
+            activeExitRegion: activeExitNode?.region ?? "LOCAL",
+            activeExitRTT: activeExitRTT,
+            proxyNode: selectedNodes["PROXY"] ?? activeExitTag,
+            aiNode: selectedNodes["AI"] ?? "tw-hy2",
+            powerProfile: powerProfile,
+            updatedAt: Date()
+        )
+        AppGroupStore.saveWidgetState(snap)
+        WidgetCenter.shared.reloadAllTimelines()
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadAllControls()
+        }
     }
 
     func setRoutingMode(_ mode: RoutingMode) {
@@ -206,6 +297,7 @@ final class TunnelController {
         haptic.selectionChanged()
         routingMode = mode
         recompile()
+        syncWidgetSnapshot()
         sendIPC(TunnelIPCRequest(command: .setMode, mode: mode))
     }
 
@@ -224,6 +316,7 @@ final class TunnelController {
         let haptic = UISelectionFeedbackGenerator()
         haptic.selectionChanged()
         selectedNodes[groupTag] = nodeTag
+        syncWidgetSnapshot()
 
         Task {
             _ = await clashClient.selectProxy(group: groupTag, node: nodeTag)
@@ -313,7 +406,12 @@ final class TunnelController {
     }
 
     func recompile() {
-        let result = VaneConfigCompiler.compile(config: config, sceneID: activeSceneID, mode: routingMode)
+        let result = VaneConfigCompiler.compile(
+            config: config,
+            sceneID: activeSceneID,
+            mode: routingMode,
+            powerProfile: powerProfile
+        )
         self.compileResult = result
         if result.valid {
             AppGroupStore.saveCompiledJSON(result.compiledJSON)
@@ -408,11 +506,13 @@ final class TunnelController {
 
     private func startTelemetryLoop() {
         telemetryTask?.cancel()
+        guard isAppForeground, isConnected else { return }
+        let intervalSec: UInt64 = powerProfile == .lowPower ? 2 : 1
         telemetryTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard let self, self.isConnected else { break }
-                self.connectedSeconds += 1
+                try? await Task.sleep(for: .seconds(intervalSec))
+                guard let self, self.isConnected, self.isAppForeground else { break }
+                self.connectedSeconds += Int(intervalSec)
                 self.pointCounter += 1
                 let phase = Double(self.pointCounter) * 0.45
                 let down = max(45_000, 920_000 + sin(phase) * 580_000 + cos(phase * 1.7) * 260_000)

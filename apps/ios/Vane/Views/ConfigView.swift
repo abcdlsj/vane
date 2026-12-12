@@ -10,6 +10,7 @@ struct ConfigView: View {
     @State private var importProfileName = ""
     @State private var importError: String?
     @State private var isImporting = false
+    @State private var newSSID = ""
 
     var body: some View {
         NavigationStack {
@@ -107,6 +108,101 @@ struct ConfigView: View {
                             .stroke(VanePalette.line, lineWidth: 1)
                     )
 
+                    // Battery & Power Section (Promoted above Doctor for quick access)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("BATTERY & POWER")
+                                .font(.system(size: 11, weight: .semibold))
+                                .tracking(0.8)
+                                .foregroundStyle(VanePalette.fg3)
+                            Spacer()
+                            if controller.isSystemLowPowerMode {
+                                Text("iOS LOW POWER")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(VanePalette.warn)
+                            }
+                        }
+
+                        VStack(spacing: 0) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Power Profile")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(VanePalette.fg)
+                                    Text(controller.powerProfile.summary)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(VanePalette.fg3)
+                                }
+                                Spacer()
+                                Picker("Power Profile", selection: Binding(
+                                    get: { controller.powerProfile },
+                                    set: { controller.setPowerProfile($0) }
+                                )) {
+                                    ForEach(PowerProfile.allCases) { p in
+                                        Text(p.label).tag(p)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                .frame(width: 172)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+
+                            Divider().overlay(VanePalette.line).padding(.leading, 14)
+
+                            Toggle(isOn: $controller.onDemandEnabled) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("On-Demand VPN")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(VanePalette.fg)
+                                    Text("Auto-disconnect on trusted Wi-Fi to save battery")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(VanePalette.fg3)
+                                }
+                            }
+                            .tint(VanePalette.ok)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+
+                            Divider().overlay(VanePalette.line).padding(.leading, 14)
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Trusted Wi-Fi (Bypass Tunnel)")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(VanePalette.fg2)
+
+                                HStack(spacing: 6) {
+                                    ForEach(controller.trustedSSIDs, id: \.self) { ssid in
+                                        HStack(spacing: 4) {
+                                            Text(ssid)
+                                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                                .foregroundStyle(VanePalette.fg)
+                                            Button {
+                                                controller.removeTrustedSSID(ssid)
+                                            } label: {
+                                                Image(systemName: "xmark")
+                                                    .font(.system(size: 9, weight: .bold))
+                                                    .foregroundStyle(VanePalette.fg3)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(VanePalette.bgSubtle, in: Capsule())
+                                    }
+                                    Spacer()
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                        }
+                        .background(VanePalette.bgCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(VanePalette.line, lineWidth: 1)
+                        )
+                    }
+
                     // Doctor Invariants
                     VStack(alignment: .leading, spacing: 10) {
                         Text("DOCTOR & INVARIANTS")
@@ -177,23 +273,6 @@ struct ConfigView: View {
 
                             Divider().overlay(VanePalette.line).padding(.leading, 14)
 
-                            // On-Demand VPN
-                            Toggle(isOn: $controller.onDemandEnabled) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("On-Demand VPN")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(VanePalette.fg)
-                                    Text("Auto-connect on cellular & untrusted Wi-Fi")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(VanePalette.fg3)
-                                }
-                            }
-                            .tint(VanePalette.ok)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 11)
-
-                            Divider().overlay(VanePalette.line).padding(.leading, 14)
-
                             // Runtime Engine Info
                             HStack {
                                 Text("PacketTunnel Core")
@@ -216,7 +295,7 @@ struct ConfigView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
-                .padding(.bottom, 28)
+                .padding(.bottom, 40)
             }
             .background(VanePalette.bgCanvas)
             .toolbar(.hidden, for: .navigationBar)

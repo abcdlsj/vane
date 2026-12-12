@@ -12,20 +12,29 @@
 		1E0512B01C4B5DCD83677C0A /* ConsoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7F9ABDAA1C50724AF7AB1B /* ConsoleView.swift */; };
 		225CFCEE5FA277C09EEE33D0 /* NodesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA8D7C84B26E5724C9FBDDE7 /* NodesView.swift */; };
 		251FEFDA80123913655C43E9 /* VaneConfigCompiler.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA77D23E4BC5B06425764888 /* VaneConfigCompiler.swift */; };
+		35A9DD8A1E6AD4E913EDB4B7 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22B71A7DC7098A2B690B2A6 /* AppGroupStore.swift */; };
+		3A31E0D0AFAF3AB946014AEA /* VaneModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBB0F79A81ADD8BFB7CF7248 /* VaneModels.swift */; };
 		3AB425503A99AF31CD8AB826 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22B71A7DC7098A2B690B2A6 /* AppGroupStore.swift */; };
 		3EAD94A4CE4ABECF8EA54D95 /* VaneConfigCompilerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0173F280A23CEA53599242 /* VaneConfigCompilerTests.swift */; };
+		400BCF5FB3F03F27736AC25C /* VaneConfigCompiler.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA77D23E4BC5B06425764888 /* VaneConfigCompiler.swift */; };
 		52626CA55D7BDBC0962E8708 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79827329C241E62AEA0A50C4 /* ContentView.swift */; };
 		7828E2C3660CAA155AA9C5BB /* ClashAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F0582B0436937112F84C778 /* ClashAPIClient.swift */; };
+		9385E5127AC97DB1FC331DCF /* VaneAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62C919ABC47F911A564D273 /* VaneAppIntents.swift */; };
 		93AC4A82AA1B1DFE033D7831 /* VaneConfigCompiler.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA77D23E4BC5B06425764888 /* VaneConfigCompiler.swift */; };
 		9FE022721BEC819642AB9F37 /* VaneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F79FC0DE8AC43C2B2E6EAA4F /* VaneApp.swift */; };
 		A4D01E1AAF382EE2CB46B386 /* VaneTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF87636890787E44D65E0394 /* VaneTheme.swift */; };
+		A5FAA854906370BE3866E503 /* VaneControlToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D488B2ECF203D990E648DA5 /* VaneControlToggle.swift */; };
 		A73B679981EB9FD3B108AADF /* ExplainSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EA01E2505AAC2F8F86A2FD1 /* ExplainSheetView.swift */; };
 		B0EBBE7C92E01DAC76558F8D /* TunnelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E51C60DF27E7501F5704C13 /* TunnelController.swift */; };
 		B4986FDF7739A3C4C2FC0CB7 /* ActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4121F257B60405CCF1EA0D95 /* ActivityView.swift */; };
+		B50B6336FDE19C55652E2FD0 /* VaneStatusWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D378307FCE5AFB75E88D2638 /* VaneStatusWidget.swift */; };
+		B5438F4C0F521E446034C81D /* VaneWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = DAD73CA0EA65E0F5437FF07E /* VaneWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BD86E98D19297CC529BAD54C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D0D117DBEC2D843A6A555E7C /* Assets.xcassets */; };
 		C582D324DFFC97750EBDF4B6 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22B71A7DC7098A2B690B2A6 /* AppGroupStore.swift */; };
 		C637C04FB3A989E411EDFCB6 /* SparklineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C95FB3BC5EE60DF4EDAF5B81 /* SparklineView.swift */; };
+		E01FBCBA6D7A4C11C83EB92C /* VaneWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6F9C28B6757327BA7D7C683 /* VaneWidgetsBundle.swift */; };
 		EF4F0DC760CD200E0B35FEF7 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FDEDDB818547FDFA5DDDEDF /* PacketTunnelProvider.swift */; };
+		F6D2B0EDC12A9E5ECD2AD287 /* VaneAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62C919ABC47F911A564D273 /* VaneAppIntents.swift */; };
 		FA26393DBE8C5E565AFC96A3 /* VaneTunnel.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E7D429A1A9AE811D04C7003B /* VaneTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		FD2F93FBB79C81D5CBD7A713 /* ConfigView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9B31AFC697AC78AC5FD1100 /* ConfigView.swift */; };
 /* End PBXBuildFile section */
@@ -45,6 +54,13 @@
 			remoteGlobalIDString = 5D132EDA833D38C9D414083C;
 			remoteInfo = Vane;
 		};
+		66B360F351770D3597A9F566 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = CF16C4A87D9A9746CF456E8E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C069E20BA5130AD914617183;
+			remoteInfo = VaneWidgets;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -55,6 +71,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				FA26393DBE8C5E565AFC96A3 /* VaneTunnel.appex in Embed Foundation Extensions */,
+				B5438F4C0F521E446034C81D /* VaneWidgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -62,8 +79,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		1B6E593DD13CF429C6A395CA /* VaneWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VaneWidgets.entitlements; sourceTree = "<group>"; };
 		1F0582B0436937112F84C778 /* ClashAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClashAPIClient.swift; sourceTree = "<group>"; };
 		2A9C52B145C8730EA4708537 /* VaneTunnel.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VaneTunnel.entitlements; sourceTree = "<group>"; };
+		2D488B2ECF203D990E648DA5 /* VaneControlToggle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaneControlToggle.swift; sourceTree = "<group>"; };
 		3E51C60DF27E7501F5704C13 /* TunnelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelController.swift; sourceTree = "<group>"; };
 		3EA01E2505AAC2F8F86A2FD1 /* ExplainSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExplainSheetView.swift; sourceTree = "<group>"; };
 		4121F257B60405CCF1EA0D95 /* ActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityView.swift; sourceTree = "<group>"; };
@@ -78,12 +97,17 @@
 		BDC9ABC898051EDAFBE55F82 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		C20EA6DB31A5AEB3FF7D0671 /* VaneTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VaneTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C95FB3BC5EE60DF4EDAF5B81 /* SparklineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SparklineView.swift; sourceTree = "<group>"; };
+		CDA1E0661CFD564D986B87F9 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		D0D117DBEC2D843A6A555E7C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D265A3BC8642DBD0749E04D6 /* Vane.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Vane.entitlements; sourceTree = "<group>"; };
+		D378307FCE5AFB75E88D2638 /* VaneStatusWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaneStatusWidget.swift; sourceTree = "<group>"; };
 		DA8D7C84B26E5724C9FBDDE7 /* NodesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodesView.swift; sourceTree = "<group>"; };
+		DAD73CA0EA65E0F5437FF07E /* VaneWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = VaneWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E7D429A1A9AE811D04C7003B /* VaneTunnel.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = VaneTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		EA77D23E4BC5B06425764888 /* VaneConfigCompiler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaneConfigCompiler.swift; sourceTree = "<group>"; };
 		EBB0F79A81ADD8BFB7CF7248 /* VaneModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaneModels.swift; sourceTree = "<group>"; };
+		F62C919ABC47F911A564D273 /* VaneAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaneAppIntents.swift; sourceTree = "<group>"; };
+		F6F9C28B6757327BA7D7C683 /* VaneWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaneWidgetsBundle.swift; sourceTree = "<group>"; };
 		F79FC0DE8AC43C2B2E6EAA4F /* VaneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaneApp.swift; sourceTree = "<group>"; };
 		F9B31AFC697AC78AC5FD1100 /* ConfigView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -111,6 +135,7 @@
 				2324C90A0088066CA65ECA6B /* Vane */,
 				BE5FB3519F1E5CF826F5B76A /* VaneTests */,
 				A539A0889D928E75F8B31A22 /* VaneTunnel */,
+				F63DC1B120B2242429E30EFF /* VaneWidgets */,
 				593E35F5CC064A0EE6CF3058 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -121,6 +146,7 @@
 				9474023D6B3D413DEAA972BF /* Vane.app */,
 				C20EA6DB31A5AEB3FF7D0671 /* VaneTests.xctest */,
 				E7D429A1A9AE811D04C7003B /* VaneTunnel.appex */,
+				DAD73CA0EA65E0F5437FF07E /* VaneWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -137,6 +163,7 @@
 			isa = PBXGroup;
 			children = (
 				B22B71A7DC7098A2B690B2A6 /* AppGroupStore.swift */,
+				F62C919ABC47F911A564D273 /* VaneAppIntents.swift */,
 				EA77D23E4BC5B06425764888 /* VaneConfigCompiler.swift */,
 				EBB0F79A81ADD8BFB7CF7248 /* VaneModels.swift */,
 			);
@@ -191,6 +218,18 @@
 			path = Components;
 			sourceTree = "<group>";
 		};
+		F63DC1B120B2242429E30EFF /* VaneWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				CDA1E0661CFD564D986B87F9 /* Info.plist */,
+				2D488B2ECF203D990E648DA5 /* VaneControlToggle.swift */,
+				D378307FCE5AFB75E88D2638 /* VaneStatusWidget.swift */,
+				1B6E593DD13CF429C6A395CA /* VaneWidgets.entitlements */,
+				F6F9C28B6757327BA7D7C683 /* VaneWidgetsBundle.swift */,
+			);
+			path = VaneWidgets;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -223,6 +262,7 @@
 			);
 			dependencies = (
 				D112DF8352D4B11CA013EF51 /* PBXTargetDependency */,
+				5813D4691194C44B922B7F5C /* PBXTargetDependency */,
 			);
 			name = Vane;
 			packageProductDependencies = (
@@ -248,6 +288,23 @@
 			productName = VaneTests;
 			productReference = C20EA6DB31A5AEB3FF7D0671 /* VaneTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		C069E20BA5130AD914617183 /* VaneWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B8A30A10ABC8A383D7023EF1 /* Build configuration list for PBXNativeTarget "VaneWidgets" */;
+			buildPhases = (
+				28A6A76FFE694B8FAE09208D /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VaneWidgets;
+			packageProductDependencies = (
+			);
+			productName = VaneWidgets;
+			productReference = DAD73CA0EA65E0F5437FF07E /* VaneWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -276,6 +333,7 @@
 			targets = (
 				5D132EDA833D38C9D414083C /* Vane */,
 				04DBD6A14A47B241CC5AEB6A /* VaneTunnel */,
+				C069E20BA5130AD914617183 /* VaneWidgets */,
 				62C2546B1216CBB587ABD88C /* VaneTests */,
 			);
 		};
@@ -293,6 +351,20 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		28A6A76FFE694B8FAE09208D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				35A9DD8A1E6AD4E913EDB4B7 /* AppGroupStore.swift in Sources */,
+				F6D2B0EDC12A9E5ECD2AD287 /* VaneAppIntents.swift in Sources */,
+				400BCF5FB3F03F27736AC25C /* VaneConfigCompiler.swift in Sources */,
+				A5FAA854906370BE3866E503 /* VaneControlToggle.swift in Sources */,
+				3A31E0D0AFAF3AB946014AEA /* VaneModels.swift in Sources */,
+				B50B6336FDE19C55652E2FD0 /* VaneStatusWidget.swift in Sources */,
+				E01FBCBA6D7A4C11C83EB92C /* VaneWidgetsBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		33D481D17F4D31825E46B80F /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -308,6 +380,7 @@
 				C637C04FB3A989E411EDFCB6 /* SparklineView.swift in Sources */,
 				B0EBBE7C92E01DAC76558F8D /* TunnelController.swift in Sources */,
 				9FE022721BEC819642AB9F37 /* VaneApp.swift in Sources */,
+				9385E5127AC97DB1FC331DCF /* VaneAppIntents.swift in Sources */,
 				93AC4A82AA1B1DFE033D7831 /* VaneConfigCompiler.swift in Sources */,
 				18A2533144D757A09C84F424 /* VaneModels.swift in Sources */,
 				A4D01E1AAF382EE2CB46B386 /* VaneTheme.swift in Sources */,
@@ -340,6 +413,11 @@
 			isa = PBXTargetDependency;
 			target = 5D132EDA833D38C9D414083C /* Vane */;
 			targetProxy = 574AEFB241F9DBCDF5B4FAB9 /* PBXContainerItemProxy */;
+		};
+		5813D4691194C44B922B7F5C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C069E20BA5130AD914617183 /* VaneWidgets */;
+			targetProxy = 66B360F351770D3597A9F566 /* PBXContainerItemProxy */;
 		};
 		D112DF8352D4B11CA013EF51 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -452,6 +530,25 @@
 			};
 			name = Debug;
 		};
+		6E35991CA4DE985FBEA78D13 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = VaneWidgets/VaneWidgets.entitlements;
+				INFOPLIST_FILE = VaneWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.abcdlsj.vane.widgets;
+				PRODUCT_NAME = VaneWidgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		7622404B4F2F3B92D26CBA0E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -468,6 +565,25 @@
 				PRODUCT_NAME = Vane;
 				SDKROOT = iphoneos;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		783ACAB15CBC14226D2ECEF0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = VaneWidgets/VaneWidgets.entitlements;
+				INFOPLIST_FILE = VaneWidgets/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.abcdlsj.vane.widgets;
+				PRODUCT_NAME = VaneWidgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -623,6 +739,15 @@
 			buildConfigurations = (
 				7622404B4F2F3B92D26CBA0E /* Debug */,
 				996F0D01B85D01A93E182926 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B8A30A10ABC8A383D7023EF1 /* Build configuration list for PBXNativeTarget "VaneWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				783ACAB15CBC14226D2ECEF0 /* Debug */,
+				6E35991CA4DE985FBEA78D13 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

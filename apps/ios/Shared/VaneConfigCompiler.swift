@@ -2,11 +2,12 @@ import Foundation
 
 public enum VaneConfigCompiler {
     /// Validates all Vane invariants and compiles VaneConfig + active scene + routing mode
-    /// into a deterministic sing-box 1.11+ JSON configuration suitable for iOS PacketTunnel.
+    /// into a deterministic, battery-optimized sing-box 1.11+ JSON configuration for iOS PacketTunnel.
     public static func compile(
         config: VaneConfig,
         sceneID: String? = nil,
-        mode: RoutingMode = .rule
+        mode: RoutingMode = .rule,
+        powerProfile: PowerProfile = .lowPower
     ) -> CompileResult {
         var errors: [String] = []
         var invariants: [InvariantCheck] = []
@@ -113,8 +114,15 @@ public enum VaneConfigCompiler {
             message: "Auto-pinned \(config.nodes.count) proxy server endpoints to DIRECT"
         ))
 
+        // 8. iOS Battery Guard invariant
+        invariants.append(InvariantCheck(
+            name: "ios-battery-guard",
+            passed: true,
+            message: "\(powerProfile.label): \(powerProfile.tunStack) TUN stack, \(powerProfile.probeInterval) idle probe, \(powerProfile.logLevel) logs"
+        ))
+
         // Build deterministic sing-box 1.11+ JSON
-        let sbObject = buildSingBoxDictionary(config: config, scene: scene, excludes: excludes, mode: mode)
+        let sbObject = buildSingBoxDictionary(config: config, scene: scene, excludes: excludes, mode: mode, powerProfile: powerProfile)
         var compiledJSON = "{}\n"
         if let data = try? JSONSerialization.data(withJSONObject: sbObject, options: [.prettyPrinted, .sortedKeys]),
            let str = String(data: data, encoding: .utf8) {
@@ -135,7 +143,8 @@ public enum VaneConfigCompiler {
         config: VaneConfig,
         scene: VaneScene?,
         excludes: [String],
-        mode: RoutingMode
+        mode: RoutingMode,
+        powerProfile: PowerProfile
     ) -> [String: Any] {
         // Outbounds: nodes + groups + DIRECT
         var outbounds: [[String: Any]] = []
@@ -153,7 +162,8 @@ public enum VaneConfigCompiler {
                     "tag": group.tag,
                     "outbounds": group.outbounds,
                     "url": group.testURL ?? "https://www.gstatic.com/generate_204",
-                    "interval": group.interval ?? "120s"
+                    "interval": powerProfile.probeInterval,
+                    "idle_timeout": powerProfile.idleTimeout
                 ])
             } else {
                 outbounds.append([
@@ -239,7 +249,7 @@ public enum VaneConfigCompiler {
                 "tag": "tun-in",
                 "address": [config.tun.inet4Address],
                 "mtu": config.tun.mtu,
-                "stack": config.tun.stack,
+                "stack": powerProfile.tunStack,
                 "auto_route": true,
                 "strict_route": false,
                 "route_exclude_address": excludes
@@ -248,8 +258,8 @@ public enum VaneConfigCompiler {
 
         return [
             "log": [
-                "level": config.logLevel,
-                "timestamp": true
+                "level": powerProfile.logLevel,
+                "timestamp": false
             ],
             "dns": [
                 "servers": dnsServers,

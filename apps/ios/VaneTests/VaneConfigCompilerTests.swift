@@ -8,7 +8,7 @@ final class VaneConfigCompilerTests: XCTestCase {
 
         XCTAssertTrue(result.valid, "Starter config should be valid, errors: \(result.errors)")
         XCTAssertTrue(result.errors.isEmpty)
-        XCTAssertEqual(result.invariants.count, 6)
+        XCTAssertEqual(result.invariants.count, 7)
         XCTAssertTrue(result.invariants.allSatisfy(\.passed))
 
         let data = try XCTUnwrap(result.compiledJSON.data(using: .utf8))
@@ -87,5 +87,25 @@ final class VaneConfigCompilerTests: XCTestCase {
         let globalModeExp = VaneConfigCompiler.explainRoute(domain: "taobao.com", config: cfg, mode: .global, selectedNodes: selected)
         XCTAssertEqual(globalModeExp.groupTag, "PROXY")
         XCTAssertEqual(globalModeExp.exitNode, "tw-vless")
+    }
+
+    func testLowPowerProfileCompilesBatteryOptimizedSingBoxConfig() throws {
+        let cfg = VaneConfig.starter()
+        let result = VaneConfigCompiler.compile(config: cfg, sceneID: "home", mode: .rule, powerProfile: .lowPower)
+        XCTAssertTrue(result.valid)
+
+        let data = try XCTUnwrap(result.compiledJSON.data(using: .utf8))
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        let log = try XCTUnwrap(json["log"] as? [String: Any])
+        XCTAssertEqual(log["level"] as? String, "error")
+
+        let inbounds = try XCTUnwrap(json["inbounds"] as? [[String: Any]])
+        XCTAssertEqual(inbounds.first?["stack"] as? String, "system")
+
+        let outbounds = try XCTUnwrap(json["outbounds"] as? [[String: Any]])
+        let aiGroup = try XCTUnwrap(outbounds.first(where: { ($0["tag"] as? String) == "AI" }))
+        XCTAssertEqual(aiGroup["interval"] as? String, "15m")
+        XCTAssertEqual(aiGroup["idle_timeout"] as? String, "15m")
     }
 }

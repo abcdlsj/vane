@@ -34,8 +34,16 @@ jobs:
         run: |
           npm ci
           npm run build
-      - run: go vet ./...
-      - run: go build ./...
+      # The wails desktop shell needs gtk4/webkitgtk, which this Linux runner does
+      # not have; the CLI and daemon are the packages that must stay portable.
+      - run: go vet ./cmd/vane/... ./cmd/vaned/... ./internal/...
+      - name: Cross-build CLI + daemon for linux and windows
+        run: |
+          set -euo pipefail
+          for target in linux/amd64 linux/arm64 windows/amd64; do
+            GOOS="${target%%/*}" GOARCH="${target##*/}" CGO_ENABLED=0 \
+              go build -o /dev/null ./cmd/vane ./cmd/vaned
+          done
       - name: Shell syntax check
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
@@ -57,6 +65,9 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Tests (CGO enabled, native macOS + integration)
         run: CGO_ENABLED=1 go test -count=1 ./...
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
       - name: Build & ad-hoc sign Vane.app
         env:
           APPLE_SIGNING_IDENTITY: "-"

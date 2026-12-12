@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Build Vane.app, install it into /Applications, and sign it with the local
+# codesigning identity when one is available (see github.com/abcdlsj/macos-codesign),
+# so macOS TCC/network permissions survive rebuilds. Falls back to ad-hoc signing,
+# so a fresh clone or an open-source contributor can still run it.
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_NAME="Vane"
+TARGET="/Applications/${APP_NAME}.app"
+KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
+BUILT_APP="${ROOT_DIR}/bin/${APP_NAME}.app"
+
+[[ "$(uname -s)" == "Darwin" ]] || { echo "install-macos.sh only runs on macOS" >&2; exit 1; }
+
+# Resolve a local code-signing identity without committing any identity name.
+# Order: VANE_SIGN_IDENTITY -> MACOS_SIGN_IDENTITY -> APPLE_SIGNING_IDENTITY ->
+# ~/.config/macos-codesign/identity (written by abcdlsj/macos-codesign install.sh)
+# -> ad-hoc "-".
+resolve_sign_identity() {
+  local cand="${VANE_SIGN_IDENTITY:-${MACOS_SIGN_IDENTITY:-${APPLE_SIGNING_IDENTITY:-}}}"
+  if [[ -z "$cand" && -f "${HOME}/.config/macos-codesign/identity" ]]; then
+    cand="$(sed -n '1p' "${HOME}/.config/macos-codesign/identity" | sed 's/\r$//')"
+  fi
+  if [[ "$cand" == "-" ]]; then
+    printf '%s\n' "-"
+    return 0
+  fi
+  if [[ -n "$cand" ]] && security find-identity -v -p codesigning "${KEYCHAIN}" 2>/dev/null | grep -Fq "\"${cand}\""; then
+    printf '%s\n' "$cand"
+    return 0
+  fi
+  printf '%s\n' "-"
+}
+
+SIGN_ID="$(resolve_sign_identity)"
+if [[ "$SIGN_ID" == "-" ]]; then
+  echo "⚠️  No local codesigning identity found. Falling back to ad-hoc signing."
+else
+  echo "==> Using stable signing identity: ${SIGN_ID}"
+fi
+
+export VANE_SIGN_IDENTITY="$SIGN_ID"
+bash "${ROOT_DIR}/scripts/build-macos-app.sh"
+
+[[ -d "$BUILT_APP" ]] || { echo "build did not produce ${BUILT_APP}" >&2; exit 1; }
+
+echo "==> Replacing ${TARGET}..."
+osascript -e "tell application \"${APP_NAME}\" to quit" 2>/dev/null || true
+pkill -x "$APP_NAME" 2>/dev/null || true
+sleep 0.5
+
+rm -rf "$TARGET"
+ditto "$BUILT_APP" "$TARGET"
+
+echo "==> Verifying installed signature & designated requirement:"
+codesign --verify --deep --strict "$TARGET"
+codesign -d -r - "$TARGET" 2>&1
+
+echo "==> Launching ${TARGET}..."
+open -a "$TARGET"
+sleep 0.8
+pgrep -fl "${TARGET}/Contents/MacOS/${APP_NAME}" || true

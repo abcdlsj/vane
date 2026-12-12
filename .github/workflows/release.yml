@@ -1,0 +1,178 @@
+name: release
+
+# Tagging vX.Y.Z builds both macOS architectures, packs dmgs/zips + a checksum
+# file and publishes them as a GitHub release. The tag must match the repo-root
+# VERSION file: the first job fails the run otherwise, so a release can never ship
+# a bundle whose Info.plist disagrees with its tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to (re)release, e.g. v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  SING_BOX_VERSION: "1.14.9"
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag must match VERSION
+        id: v
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          DECLARED="$(sed -n '1p' VERSION | tr -d '\r\n')"
+          if [[ "${VERSION}" != "${DECLARED}" ]]; then
+            echo "::error::tag is ${TAG} but VERSION is ${DECLARED}"
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Tag matches VERSION: ${TAG}"
+
+  darwin:
+    needs: check-version
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Fetch sing-box for both architectures
+        run: |
+          set -euo pipefail
+          mkdir -p build/sing-box
+          for arch in arm64 amd64; do
+            url="https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-darwin-${arch}.tar.gz"
+            curl -fsSL "$url" -o "/tmp/sing-box-${arch}.tar.gz"
+            tar -xzf "/tmp/sing-box-${arch}.tar.gz" -C /tmp
+            cp "/tmp/sing-box-${SING_BOX_VERSION}-darwin-${arch}/sing-box" "build/sing-box/sing-box-${arch}"
+            chmod 755 "build/sing-box/sing-box-${arch}"
+          done
+          lipo -archs build/sing-box/sing-box-arm64
+          lipo -archs build/sing-box/sing-box-amd64
+      - name: Test
+        run: CGO_ENABLED=1 go test -count=1 ./...
+      - name: Package dmg + zip + checksums
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+          VANE_SING_BOX: build/sing-box
+          VANE_DIST_DIR: artifacts
+        run: bash scripts/package-macos-release.sh "${{ needs.check-version.outputs.version }}"
+      - name: Assert the bundle inside each dmg is the tagged version
+        run: |
+          set -euo pipefail
+          version="${{ needs.check-version.outputs.version }}"
+          for tag in arm64 x64; do
+            mount="$(hdiutil attach "artifacts/Vane_v${version}_macos_${tag}.dmg" -nobrowse -readonly | tail -1 | awk '{print $3}')"
+            got="$(plutil -extract CFBundleShortVersionString raw "${mount}/Vane.app/Contents/Info.plist")"
+            hdiutil detach "$mount" -quiet
+            [[ "$got" == "$version" ]] || { echo "::error::${tag} dmg has ${got}, want ${version}"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vane-macos
+          path: |
+            artifacts/Vane_v*.dmg
+            artifacts/Vane_v*.app.zip
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    needs: [check-version, darwin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vane-macos
+          path: artifacts
+      - name: Release notes
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+          TAG: ${{ needs.check-version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Vane ${VERSION}"
+            echo
+            echo "Observable sing-box routing console and CLI for macOS."
+            echo
+            if [[ -f CHANGELOG.md ]] && grep -q "^## \[${VERSION}\]" CHANGELOG.md; then
+              sed -n "/^## \[${VERSION}\]/,/^## \[/p" CHANGELOG.md | sed '$d'
+            else
+              PREV="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+              if [[ -n "${PREV}" ]]; then
+                echo "## Changes since ${PREV}"
+                echo
+                git log --no-merges --pretty='- %s' "${PREV}..${TAG}"
+              else
+                echo "## Changes"
+                echo
+                git log --no-merges --pretty='- %s' "${TAG}"
+              fi
+            fi
+            echo
+            cat <<EOF
+          ## Assets
+
+          | Platform | File | Notes |
+          | --- | --- | --- |
+          | macOS 13+ Apple silicon | \`Vane_v${VERSION}_macos_arm64.dmg\` / \`.app.zip\` | Ad-hoc signed, not notarised: a browser download needs right-click -> Open, or \`xattr -dr com.apple.quarantine /Applications/Vane.app\`. |
+          | macOS 13+ Intel | \`Vane_v${VERSION}_macos_x64.dmg\` / \`.app.zip\` | Same as above. |
+
+          ## Install
+
+          \`\`\`sh
+          brew tap abcdlsj/tap
+          brew trust abcdlsj/tap
+          brew install --cask vane
+          \`\`\`
+
+          ## First run
+
+          Vane lives in the menu bar. It defaults to a safe coexistence profile
+          (port \`17890\`, System Proxy and TUN off) so it can run alongside another
+          proxy client; turn those on explicitly once you have verified the routing.
+          EOF
+          } > NOTES.md
+          cat NOTES.md
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check-version.outputs.tag }}
+          VERSION: ${{ needs.check-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release create "${TAG}" \
+            --title "Vane ${VERSION}" \
+            --notes-file NOTES.md \
+            artifacts/Vane_v"${VERSION}"_macos_arm64.dmg \
+            artifacts/Vane_v"${VERSION}"_macos_arm64.app.zip \
+            artifacts/Vane_v"${VERSION}"_macos_x64.dmg \
+            artifacts/Vane_v"${VERSION}"_macos_x64.app.zip \
+            artifacts/SHA256SUMS.txt

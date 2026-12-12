@@ -1,44 +1,71 @@
 #!/usr/bin/env bash
+# Builds (and signs) Vane.app, plus the vane/vaned CLI binaries.
+#
+# Version comes from the repo-root VERSION file; CI overrides it with VANE_VERSION
+# taken from the tag, and the same value is injected into all three binaries via
+# ldflags so `Vane.app`, `vane --version` and `vaned --version` can never drift.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_BUNDLE="${ROOT}/bin/Vane.app"
 BUNDLE_ID="${VANE_BUNDLE_ID:-com.abcdlsj.vane}"
-VERSION="${VANE_VERSION:-0.1.0}"
+FILE_VERSION="$(sed -n '1p' "${ROOT}/VERSION" 2>/dev/null | tr -d '\r\n')"
+VERSION="${VANE_VERSION:-${FILE_VERSION:-0.1.0}}"
+BUILD_NUMBER="${VANE_BUILD_NUMBER:-1}"
+HOST_ARCH="$(go env GOARCH)"
+ARCH="${VANE_GOARCH:-${HOST_ARCH}}"
+OUT_DIR="${VANE_OUT_DIR:-${ROOT}/bin}"
+APP_BUNDLE="${OUT_DIR}/Vane.app"
 KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
 IDENTITY_FILE="${HOME}/.config/macos-codesign/identity"
+LDFLAGS="-w -s -X main.version=${VERSION}"
 
-echo "==> Building frontend..."
-(cd "${ROOT}/frontend" && npm run build)
-touch "${ROOT}/frontend/dist/.gitkeep"
+echo "==> Vane ${VERSION} (${BUILD_NUMBER}) for darwin/${ARCH}"
+
+if [[ "${VANE_SKIP_FRONTEND:-0}" != "1" ]]; then
+  echo "==> Building frontend..."
+  (cd "${ROOT}/frontend" && npm run build)
+  touch "${ROOT}/frontend/dist/.gitkeep"
+fi
 
 echo "==> Building Go binaries (vane, vaned, Vane.app)..."
-mkdir -p "${ROOT}/bin"
-(cd "${ROOT}" && go build -trimpath -ldflags="-w -s" -o bin/vaned ./cmd/vaned)
-(cd "${ROOT}" && go build -trimpath -ldflags="-w -s" -o bin/vane ./cmd/vane)
+mkdir -p "${OUT_DIR}"
+(cd "${ROOT}" && GOOS=darwin GOARCH="${ARCH}" go build -trimpath -ldflags="${LDFLAGS}" -o "${OUT_DIR}/vaned" ./cmd/vaned)
+(cd "${ROOT}" && GOOS=darwin GOARCH="${ARCH}" go build -trimpath -ldflags="${LDFLAGS}" -o "${OUT_DIR}/vane" ./cmd/vane)
 
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 
-(cd "${ROOT}" && CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=13.0 \
-  go build -tags production -trimpath -ldflags="-w -s" \
+(cd "${ROOT}" && CGO_ENABLED=1 GOOS=darwin GOARCH="${ARCH}" MACOSX_DEPLOYMENT_TARGET=13.0 \
+  go build -tags production -trimpath -ldflags="${LDFLAGS}" \
   -o "${APP_BUNDLE}/Contents/MacOS/Vane" ./cmd/desktop)
 
 if [[ -f "${ROOT}/build/darwin/icon.icns" ]]; then
   cp "${ROOT}/build/darwin/icon.icns" "${APP_BUNDLE}/Contents/Resources/icon.icns"
 fi
 
-# Bundle sing-box inside Vane.app/Contents/Resources/sing-box when available
-SING_BOX_BIN="${VANE_SING_BOX:-$(command -v sing-box || true)}"
-if [[ -z "${SING_BOX_BIN}" && -x "/opt/homebrew/bin/sing-box" ]]; then
-  SING_BOX_BIN="/opt/homebrew/bin/sing-box"
-elif [[ -z "${SING_BOX_BIN}" && -x "/usr/local/bin/sing-box" ]]; then
-  SING_BOX_BIN="/usr/local/bin/sing-box"
+# Bundle sing-box inside Vane.app/Contents/Resources/sing-box when available.
+# VANE_SING_BOX may be a file (any arch) or a directory holding sing-box-<arch>
+# binaries, which is what the release job downloads for arm64 + amd64.
+SING_BOX_BIN="${VANE_SING_BOX:-}"
+if [[ -n "${SING_BOX_BIN}" && -d "${SING_BOX_BIN}" ]]; then
+  if [[ -x "${SING_BOX_BIN}/sing-box-${ARCH}" ]]; then
+    SING_BOX_BIN="${SING_BOX_BIN}/sing-box-${ARCH}"
+  else
+    SING_BOX_BIN=""
+  fi
+fi
+if [[ -z "${SING_BOX_BIN}" || ! -x "${SING_BOX_BIN}" ]]; then
+  SING_BOX_BIN="$(command -v sing-box || true)"
 fi
 if [[ -n "${SING_BOX_BIN}" && -x "${SING_BOX_BIN}" ]]; then
-  echo "==> Bundling sing-box from ${SING_BOX_BIN}..."
-  cp "${SING_BOX_BIN}" "${APP_BUNDLE}/Contents/Resources/sing-box"
-  chmod 755 "${APP_BUNDLE}/Contents/Resources/sing-box"
+  SING_ARCHS="$(lipo -archs "${SING_BOX_BIN}" 2>/dev/null || true)"
+  if [[ -n "${SING_ARCHS}" && "${SING_ARCHS}" != *"${ARCH}"* ]]; then
+    echo "==> Warning: ${SING_BOX_BIN} is ${SING_ARCHS}, not ${ARCH}; not bundling it." >&2
+  else
+    echo "==> Bundling sing-box from ${SING_BOX_BIN}..."
+    cp "${SING_BOX_BIN}" "${APP_BUNDLE}/Contents/Resources/sing-box"
+    chmod 755 "${APP_BUNDLE}/Contents/Resources/sing-box"
+  fi
 else
   echo "==> Warning: sing-box not found; Vane.app will fall back to PATH discovery or isolated mode." >&2
 fi
@@ -67,7 +94,7 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key>
   <string>${VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>${BUILD_NUMBER}</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>
@@ -78,9 +105,10 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Resolve signing identity via macos-codesign convention (never hardcoding personal identity in repo):
-# VANE_SIGN_IDENTITY -> APPLE_SIGNING_IDENTITY -> MACOS_SIGN_IDENTITY -> ~/.config/macos-codesign/identity -> ad-hoc "-"
-IDENTITY="${VANE_SIGN_IDENTITY:-${APPLE_SIGNING_IDENTITY:-${MACOS_SIGN_IDENTITY:-}}}"
+# Resolve signing identity via the family convention (never hardcoding a personal
+# identity in the repo): VANE_SIGN_IDENTITY -> MACOS_SIGN_IDENTITY ->
+# APPLE_SIGNING_IDENTITY -> ~/.config/macos-codesign/identity -> ad-hoc "-".
+IDENTITY="${VANE_SIGN_IDENTITY:-${MACOS_SIGN_IDENTITY:-${APPLE_SIGNING_IDENTITY:-}}}"
 if [[ -z "${IDENTITY}" && -f "${IDENTITY_FILE}" ]]; then
   IDENTITY="$(sed -n '1p' "${IDENTITY_FILE}" | sed 's/\r$//')"
 fi
@@ -89,14 +117,14 @@ if [[ -z "${IDENTITY}" ]]; then
   IDENTITY="-"
 fi
 
-SIGN_ARGS=(--force --deep --sign "${IDENTITY}")
+SIGN_ARGS=(--force --deep --options runtime --timestamp=none --sign "${IDENTITY}")
 if [[ "${IDENTITY}" != "-" && -f "${KEYCHAIN}" ]]; then
-  SIGN_ARGS=(--force --deep --keychain "${KEYCHAIN}" --sign "${IDENTITY}")
+  SIGN_ARGS=(--force --deep --options runtime --timestamp=none --keychain "${KEYCHAIN}" --sign "${IDENTITY}")
 fi
 
 echo "==> Signing Vane.app, vane, and vaned with '${IDENTITY}'..."
-codesign "${SIGN_ARGS[@]}" "${ROOT}/bin/vane"
-codesign "${SIGN_ARGS[@]}" "${ROOT}/bin/vaned"
+codesign "${SIGN_ARGS[@]}" "${OUT_DIR}/vane"
+codesign "${SIGN_ARGS[@]}" "${OUT_DIR}/vaned"
 if [[ -x "${APP_BUNDLE}/Contents/Resources/sing-box" ]]; then
   codesign "${SIGN_ARGS[@]}" "${APP_BUNDLE}/Contents/Resources/sing-box"
 fi

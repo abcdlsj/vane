@@ -1,0 +1,72 @@
+name: ci
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-windows-linux:
+    # Host-only toolchain: builds and tests the CLI/daemon side that does not
+    # need macOS frameworks.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend typecheck & build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - run: go vet ./...
+      - run: go build ./...
+      - name: Shell syntax check
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+
+  macos-native:
+    # Proves the hand-rolled Vane.app bundle still builds and signs ad-hoc, and
+    # that the version stamped into the bundle matches the VERSION file.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Tests (CGO enabled, native macOS + integration)
+        run: CGO_ENABLED=1 go test -count=1 ./...
+      - name: Build & ad-hoc sign Vane.app
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+        run: bash scripts/build-macos-app.sh
+      - name: Bundle version matches VERSION file
+        run: |
+          set -euo pipefail
+          want="$(sed -n '1p' VERSION | tr -d '\r\n')"
+          got="$(plutil -extract CFBundleShortVersionString raw bin/Vane.app/Contents/Info.plist)"
+          [[ "$want" == "$got" ]] || { echo "VERSION ${want} != bundle ${got}" >&2; exit 1; }
+          ./bin/vane --version
+      - name: Signature is present and verifies
+        run: codesign --verify --deep --strict bin/Vane.app

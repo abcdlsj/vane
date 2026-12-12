@@ -85,6 +85,10 @@ const EN = {
   themeLight: 'Light',
   themeDark: 'Dark',
   language: 'Language',
+  menuBarDisplay: 'Menu Bar',
+  menuBarIcon: 'Icon',
+  menuBarSpeed: 'Speed',
+  menuBarLatency: 'Latency',
   tunSetting: 'TUN Mode',
   sysProxySetting: 'System Proxy',
 
@@ -171,6 +175,10 @@ const ZH: Record<keyof typeof EN, string> = {
   themeLight: '浅色',
   themeDark: '深色',
   language: '语言',
+  menuBarDisplay: '菜单栏',
+  menuBarIcon: '仅图标',
+  menuBarSpeed: '双行网速',
+  menuBarLatency: '延迟',
   tunSetting: 'TUN 接管',
   sysProxySetting: '系统代理',
 

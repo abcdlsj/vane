@@ -224,6 +224,7 @@ func (s *Store) GetPreferences() model.UIPreferences {
 		Theme:    "system",
 		Font:     "geist",
 		Language: "en",
+		MenuBar:  "icon",
 	}
 	rows, err := s.db.Query(`SELECT key, val FROM prefs`)
 	if err != nil {
@@ -240,6 +241,8 @@ func (s *Store) GetPreferences() model.UIPreferences {
 				prefs.Font = v
 			case "language":
 				prefs.Language = v
+			case "menu_bar":
+				prefs.MenuBar = v
 			}
 		}
 	}
@@ -251,6 +254,7 @@ func (s *Store) SavePreferences(p model.UIPreferences) error {
 		"theme":    p.Theme,
 		"font":     p.Font,
 		"language": p.Language,
+		"menu_bar": p.MenuBar,
 	}
 	for k, v := range pairs {
 		if v == "" {

@@ -209,4 +209,5 @@ export interface UIPreferences {
   theme: 'system' | 'light' | 'dark'
   font: 'system' | 'geist'
   language: 'en' | 'zh'
+  menu_bar?: 'icon' | 'speed' | 'latency'
 }

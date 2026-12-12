@@ -67,26 +67,48 @@ func main() {
 			return
 		}
 		snap := embedded.Snapshot()
+		prefs := embedded.GetPreferences()
+		mode := prefs.MenuBar
+		if mode == "" {
+			mode = "icon"
+		}
+
+		// Find active PROXY summary for tooltip & optional latency label
+		latencyLabel := ""
 		for _, g := range snap.Groups {
 			if g.Tag == "PROXY" {
-				label := g.Selected
+				latencyLabel = g.Selected
 				for _, n := range snap.Nodes {
 					if n.Tag == g.Selected {
 						if n.RTTMs > 0 {
-							label = fmt.Sprintf("%s %dms", n.Region, n.RTTMs)
+							latencyLabel = fmt.Sprintf("%s %dms", n.Region, n.RTTMs)
 						} else {
-							label = fmt.Sprintf("%s !", n.Region)
+							latencyLabel = fmt.Sprintf("%s !", n.Region)
 						}
 						break
 					}
 				}
-				if runtime.GOOS == "darwin" {
-					tr.SetLabel(label)
-				}
-				tr.SetTooltip(fmt.Sprintf("Vane · %s · %s", snap.SceneName, label))
 				break
 			}
 		}
+
+		if runtime.GOOS == "darwin" {
+			switch mode {
+			case "speed":
+				upStr := "↑ " + fmtCompactRate(snap.UpBps)
+				downStr := "↓ " + fmtCompactRate(snap.DownBps)
+				img := renderCompactSpeedTrayPNG(trayTemplateIcon, upStr, downStr)
+				tr.SetTemplateIcon(img)
+				tr.SetLabel("")
+			case "latency":
+				tr.SetTemplateIcon(trayTemplateIcon)
+				tr.SetLabel(latencyLabel)
+			default: // "icon" — pure clean icon only
+				tr.SetTemplateIcon(trayTemplateIcon)
+				tr.SetLabel("")
+			}
+		}
+		tr.SetTooltip(fmt.Sprintf("Vane · %s · %s", snap.SceneName, latencyLabel))
 	}
 
 	// In --demo mode, always boot an isolated ephemeral daemon so we never touch
@@ -313,6 +335,24 @@ func main() {
 	trayMu.Unlock()
 	updateTrayLabel()
 
+	// Periodically refresh compact 2-row speed icon ONLY when MenuBar mode == "speed"
+	if embedded != nil {
+		go func() {
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if embedded.GetPreferences().MenuBar == "speed" {
+						updateTrayLabel()
+					}
+				}
+			}
+		}()
+	}
+
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
 		showAndActivateWindow(mainWin, ensureWebView, 120*time.Millisecond)
 	})
@@ -320,6 +360,27 @@ func main() {
 	if err := app.Run(); err != nil {
 		log.Fatalf("run app: %v", err)
 	}
+}
+
+func fmtCompactRate(bps int64) string {
+	if bps < 1024 {
+		return fmt.Sprintf("%dB", max(int64(0), bps))
+	}
+	kb := float64(bps) / 1024.0
+	if kb < 1000 {
+		if kb >= 100 {
+			return fmt.Sprintf("%.0fK", kb)
+		}
+		return fmt.Sprintf("%.1fK", kb)
+	}
+	mb := kb / 1024.0
+	if mb < 1000 {
+		if mb >= 100 {
+			return fmt.Sprintf("%.0fM", mb)
+		}
+		return fmt.Sprintf("%.1fM", mb)
+	}
+	return fmt.Sprintf("%.1fG", mb/1024.0)
 }
 
 func newIPCProxyHandler(cli *ipc.Client) http.Handler {

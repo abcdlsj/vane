@@ -62,6 +62,7 @@ export const App: React.FC = () => {
     theme: 'system',
     font: 'geist',
     language: 'en',
+    menu_bar: 'icon',
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [benching, setBenching] = useState(false)

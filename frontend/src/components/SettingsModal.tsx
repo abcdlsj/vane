@@ -102,6 +102,30 @@ export const SettingsModal: React.FC<Props> = ({
             </div>
           </div>
 
+          {/* Menu Bar Display: Icon Only / Compact 2-Row Speed / Latency */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'menuBarDisplay')}</span>
+            <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-sidebar)] border border-[var(--line)]">
+              {(
+                [
+                  ['icon', t(lang, 'menuBarIcon')],
+                  ['speed', t(lang, 'menuBarSpeed')],
+                  ['latency', t(lang, 'menuBarLatency')],
+                ] as const
+              ).map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => onUpdatePrefs({ ...prefs, menu_bar: v })}
+                  className="h-7 px-2.5 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+                  style={segBtn((prefs.menu_bar || 'icon') === v)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* System Proxy */}
           <div className="py-3.5 flex items-center justify-between gap-4">
             <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'sysProxySetting')}</span>

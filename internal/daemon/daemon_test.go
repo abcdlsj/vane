@@ -133,7 +133,7 @@ func TestDaemonIPCTransactionalApplyAndAutoRollback(t *testing.T) {
 		t.Fatalf("unexpected trace result: %+v", tr)
 	}
 
-	wantPrefs := model.UIPreferences{Theme: "dark", Font: "geist", Language: "zh"}
+	wantPrefs := model.UIPreferences{Theme: "dark", Font: "geist", Language: "zh", MenuBar: "speed"}
 	if err := cli.Put(ctx, "/v1/prefs", wantPrefs, nil); err != nil {
 		t.Fatalf("PUT /v1/prefs: %v", err)
 	}

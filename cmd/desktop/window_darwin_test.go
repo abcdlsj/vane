@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"image/png"
 	"math"
 	"os"
 	goruntime "runtime"
@@ -58,5 +60,23 @@ func TestTrafficLightAlignment(t *testing.T) {
 	}
 	if math.Abs(res.afterResizeCenterY-21.0) > 1.5 {
 		t.Fatalf("expected traffic light alignment to survive resize, got %.2f", res.afterResizeCenterY)
+	}
+}
+
+func TestRenderCompactSpeedTrayPNG(t *testing.T) {
+	var raw []byte
+	runOnMainThread(func() {
+		raw = renderCompactSpeedTrayPNG(trayTemplateIcon, "↑ 420K", "↓ 5.8M")
+	})
+	if len(raw) < 100 {
+		t.Fatalf("expected non-empty PNG bytes, got %d", len(raw))
+	}
+	img, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("decode speed tray PNG: %v", err)
+	}
+	b := img.Bounds()
+	if b.Dx() != 128 || b.Dy() != 44 {
+		t.Fatalf("expected 128x44 @2x retina template PNG, got %dx%d", b.Dx(), b.Dy())
 	}
 }

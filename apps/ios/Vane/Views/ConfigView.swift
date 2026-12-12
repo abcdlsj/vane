@@ -1,0 +1,337 @@
+import SwiftUI
+import UIKit
+
+struct ConfigView: View {
+    @Bindable var controller: TunnelController
+    @State private var showImportSheet = false
+    @State private var showCompiledJSON = false
+    @State private var importURL = ""
+    @State private var importYAML = ""
+    @State private var importProfileName = ""
+    @State private var importError: String?
+    @State private var isImporting = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    // Header
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Config")
+                                .font(.system(size: 24, weight: .semibold))
+                                .tracking(-0.5)
+                                .foregroundStyle(VanePalette.fg)
+                            Text("Declarative Vane schema → sing-box 1.11+")
+                                .font(.system(size: 12))
+                                .foregroundStyle(VanePalette.fg3)
+                        }
+                        Spacer()
+                        Button {
+                            showImportSheet = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("Import")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundStyle(VanePalette.bgCanvas)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(VanePalette.fg, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Active Profile Card
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(controller.config.profileName)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(VanePalette.fg)
+                                Text("\(controller.config.nodes.count) nodes · \(controller.config.groups.count) groups · \(controller.config.rules.count) rules")
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(VanePalette.fg2)
+                            }
+                            Spacer()
+                            Text(controller.compileResult.valid ? "VALID" : "ERROR")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(controller.compileResult.valid ? VanePalette.ok : VanePalette.err)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    controller.compileResult.valid ? VanePalette.okSoft : VanePalette.errSoft,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showCompiledJSON = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "doc.text.magnifyingglass")
+                                        .font(.system(size: 12))
+                                    Text("Inspect sing-box.json")
+                                        .font(.system(size: 12, weight: .medium))
+                                }
+                                .foregroundStyle(VanePalette.fg)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(VanePalette.bgCard, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(VanePalette.line, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                controller.resetToStarterConfig()
+                            } label: {
+                                Text("Reset Default")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(VanePalette.fg2)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(16)
+                    .background(VanePalette.bgSidebar, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(VanePalette.line, lineWidth: 1)
+                    )
+
+                    // Doctor Invariants
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("DOCTOR & INVARIANTS")
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(VanePalette.fg3)
+
+                        VStack(spacing: 0) {
+                            ForEach(Array(controller.compileResult.invariants.enumerated()), id: \.element.id) { idx, check in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: check.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(check.passed ? VanePalette.ok : VanePalette.err)
+                                        .padding(.top, 1)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(check.name)
+                                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(VanePalette.fg)
+                                        Text(check.message)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(VanePalette.fg2)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+
+                                if idx < controller.compileResult.invariants.count - 1 {
+                                    Divider().overlay(VanePalette.line).padding(.leading, 38)
+                                }
+                            }
+                        }
+                        .background(VanePalette.bgCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(VanePalette.line, lineWidth: 1)
+                        )
+                    }
+
+                    // Preferences
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("PREFERENCES")
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(VanePalette.fg3)
+
+                        VStack(spacing: 0) {
+                            // Theme Picker
+                            HStack {
+                                Text("Appearance")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(VanePalette.fg)
+                                Spacer()
+                                Picker("Appearance", selection: Binding(
+                                    get: { controller.themePreference },
+                                    set: { controller.setTheme($0) }
+                                )) {
+                                    ForEach(VaneThemePreference.allCases) { pref in
+                                        Text(pref.label).tag(pref)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                .frame(width: 196)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+
+                            Divider().overlay(VanePalette.line).padding(.leading, 14)
+
+                            // On-Demand VPN
+                            Toggle(isOn: $controller.onDemandEnabled) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("On-Demand VPN")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(VanePalette.fg)
+                                    Text("Auto-connect on cellular & untrusted Wi-Fi")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(VanePalette.fg3)
+                                }
+                            }
+                            .tint(VanePalette.ok)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+
+                            Divider().overlay(VanePalette.line).padding(.leading, 14)
+
+                            // Runtime Engine Info
+                            HStack {
+                                Text("PacketTunnel Core")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(VanePalette.fg)
+                                Spacer()
+                                Text(controller.libboxLinked ? "Libbox · 36 MiB cap" : "Standby (No Libbox)")
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(VanePalette.fg2)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                        }
+                        .background(VanePalette.bgCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(VanePalette.line, lineWidth: 1)
+                        )
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
+            }
+            .background(VanePalette.bgCanvas)
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showImportSheet) {
+                importSheet
+            }
+            .sheet(isPresented: $showCompiledJSON) {
+                compiledJSONSheet
+            }
+        }
+    }
+
+    // MARK: - Import Sheet
+
+    private var importSheet: some View {
+        NavigationStack {
+            Form {
+                Section("Profile Name") {
+                    TextField("e.g. Personal Subscription", text: $importProfileName)
+                }
+
+                Section("Clash Subscription URL") {
+                    TextField("https://example.com/sub.yaml", text: $importURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                }
+
+                Section("Or Paste Clash YAML") {
+                    TextEditor(text: $importYAML)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(minHeight: 140)
+                    Button("Paste from Clipboard") {
+                        if let text = UIPasteboard.general.string {
+                            if text.hasPrefix("http://") || text.hasPrefix("https://") {
+                                importURL = text
+                            } else {
+                                importYAML = text
+                            }
+                        }
+                    }
+                }
+
+                if let importError {
+                    Section {
+                        Text(importError)
+                            .font(.system(size: 13))
+                            .foregroundStyle(VanePalette.err)
+                    }
+                }
+            }
+            .navigationTitle("Import Clash Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { showImportSheet = false }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(isImporting ? "Importing…" : "Import") {
+                        performImport()
+                    }
+                    .disabled(isImporting || (importURL.isEmpty && importYAML.isEmpty))
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+
+    private func performImport() {
+        importError = nil
+        isImporting = true
+        let name = importProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        Task {
+            do {
+                if !importURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    try await controller.importFromURL(importURL, name: name)
+                } else {
+                    try controller.importClashYAML(importYAML, name: name.isEmpty ? "Imported Clash" : name)
+                }
+                isImporting = false
+                showImportSheet = false
+            } catch {
+                isImporting = false
+                importError = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Compiled JSON Sheet
+
+    private var compiledJSONSheet: some View {
+        NavigationStack {
+            ScrollView {
+                Text(controller.compileResult.compiledJSON)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(VanePalette.fg)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .textSelection(.enabled)
+            }
+            .background(VanePalette.bgCanvas)
+            .navigationTitle("sing-box.json")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Copy") {
+                        UIPasteboard.general.string = controller.compileResult.compiledJSON
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { showCompiledJSON = false }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+}

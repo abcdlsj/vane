@@ -24,3 +24,8 @@ frontend/.vite/
 .idea/
 .vscode/
 *.swp
+
+# iOS
+apps/ios/build/
+apps/ios/Vane.xcodeproj/xcuserdata/
+apps/ios/Frameworks/*.xcframework

@@ -1,0 +1,91 @@
+import XCTest
+@testable import Vane
+
+final class VaneConfigCompilerTests: XCTestCase {
+    func testStarterConfigCompilesCleanlyWithAllInvariantsPassing() throws {
+        let cfg = VaneConfig.starter()
+        let result = VaneConfigCompiler.compile(config: cfg, sceneID: "home", mode: .rule)
+
+        XCTAssertTrue(result.valid, "Starter config should be valid, errors: \(result.errors)")
+        XCTAssertTrue(result.errors.isEmpty)
+        XCTAssertEqual(result.invariants.count, 6)
+        XCTAssertTrue(result.invariants.allSatisfy(\.passed))
+
+        let data = try XCTUnwrap(result.compiledJSON.data(using: .utf8))
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNotNil(json["inbounds"])
+        XCTAssertNotNil(json["outbounds"])
+        XCTAssertNotNil(json["route"])
+        XCTAssertNotNil(json["experimental"])
+    }
+
+    func testRealityWithoutUTLSFailsInvariant() {
+        var cfg = VaneConfig.starter()
+        cfg.nodes[0].fingerprint = ""
+        let result = VaneConfigCompiler.compile(config: cfg)
+
+        XCTAssertFalse(result.valid)
+        let check = result.invariants.first(where: { $0.name == "reality-utls-fingerprint" })
+        XCTAssertEqual(check?.passed, false)
+    }
+
+    func testTUNOverlapWithForbiddenCIDRFailsInvariant() {
+        var cfg = VaneConfig.starter()
+        cfg.tun.inet4Address = "198.18.0.1/30"
+        let result = VaneConfigCompiler.compile(config: cfg)
+
+        XCTAssertFalse(result.valid)
+        let check = result.invariants.first(where: { $0.name == "tun-cidr-isolation" })
+        XCTAssertEqual(check?.passed, false)
+    }
+
+    func testClashYAMLImportInlineAndBlockSyntax() throws {
+        let yaml = """
+        mixed-port: 7890
+        proxies:
+          - { name: "HK 01", type: vless, server: 203.0.113.50, port: 443, uuid: "11111111-1111-4111-8111-111111111111", sni: "www.apple.com", client-fingerprint: chrome }
+          - name: "TW AI 02"
+            type: hysteria2
+            server: 203.0.113.51
+            port: 36906
+            password: "secret"
+            sni: "www.bing.com"
+        proxy-groups:
+          - name: PROXY
+            type: select
+            proxies:
+              - "HK 01"
+              - "TW AI 02"
+        """
+
+        let imported = try VaneConfigCompiler.importClashYAML(yaml, profileName: "Test Sub")
+        XCTAssertEqual(imported.profileName, "Test Sub")
+        XCTAssertEqual(imported.nodes.count, 2)
+        XCTAssertEqual(imported.nodes[0].region, "HK")
+        XCTAssertEqual(imported.nodes[1].region, "TW")
+
+        let compiled = VaneConfigCompiler.compile(config: imported)
+        XCTAssertTrue(compiled.valid, "Imported Clash config should compile cleanly: \(compiled.errors)")
+    }
+
+    func testExplainRouteMatchesExpectedTargets() {
+        let cfg = VaneConfig.starter()
+        let selected = ["PROXY": "tw-vless", "AI": "tw-hy2"]
+
+        let aiExp = VaneConfigCompiler.explainRoute(domain: "api.anthropic.com", config: cfg, mode: .rule, selectedNodes: selected)
+        XCTAssertEqual(aiExp.groupTag, "AI")
+        XCTAssertEqual(aiExp.exitNode, "tw-hy2")
+        XCTAssertFalse(aiExp.isDirect)
+
+        let cnExp = VaneConfigCompiler.explainRoute(domain: "taobao.com", config: cfg, mode: .rule, selectedNodes: selected)
+        XCTAssertEqual(cnExp.groupTag, "DIRECT")
+        XCTAssertTrue(cnExp.isDirect)
+
+        let directModeExp = VaneConfigCompiler.explainRoute(domain: "api.anthropic.com", config: cfg, mode: .direct, selectedNodes: selected)
+        XCTAssertTrue(directModeExp.isDirect)
+
+        let globalModeExp = VaneConfigCompiler.explainRoute(domain: "taobao.com", config: cfg, mode: .global, selectedNodes: selected)
+        XCTAssertEqual(globalModeExp.groupTag, "PROXY")
+        XCTAssertEqual(globalModeExp.exitNode, "tw-vless")
+    }
+}

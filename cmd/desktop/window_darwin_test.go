@@ -72,11 +72,11 @@ func TestRenderMenuBarTemplatePNG(t *testing.T) {
 		wantW     int
 		wantH     int
 	}{
-		{"standby-icon", false, false, false, 44, 44},
-		{"proxy-icon", true, false, false, 44, 44},
-		{"tun-icon", false, true, false, 44, 44},
-		{"both-icon", true, true, false, 44, 44},
-		{"both-speed", true, true, true, 132, 44},
+		{"standby-icon", false, false, false, 40, 44},
+		{"proxy-icon", true, false, false, 40, 44},
+		{"tun-icon", false, true, false, 40, 44},
+		{"both-icon", true, true, false, 40, 44},
+		{"both-speed", true, true, true, 120, 44},
 	}
 	for _, tc := range cases {
 		var raw []byte

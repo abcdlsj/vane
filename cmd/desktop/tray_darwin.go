@@ -22,32 +22,32 @@ static void vaneDrawStateIcon(
 	}
 
 	if (!sysProxyOn && !tunOn) {
-		// Standby (both off): muted 34% opacity icon — instantly readable as inactive
+		// Standby (both off): muted 34% opacity, Apple HIG 16pt box
 		if (iconImg) {
-			[iconImg drawInRect:NSMakeRect(2.5, 2.5, 17.0, 17.0)
+			[iconImg drawInRect:NSMakeRect(2.0, 3.0, 16.0, 16.0)
 			           fromRect:NSZeroRect
 			          operation:NSCompositingOperationSourceOver
 			           fraction:0.34];
 		}
 	} else if (sysProxyOn && !tunOn) {
-		// System Proxy active only: full-contrast crisp icon
+		// System Proxy active only: full-contrast crisp 16.5pt box matching native macOS icons
 		if (iconImg) {
-			[iconImg drawInRect:NSMakeRect(2.0, 2.0, 18.0, 18.0)
+			[iconImg drawInRect:NSMakeRect(1.75, 2.75, 16.5, 16.5)
 			           fromRect:NSZeroRect
 			          operation:NSCompositingOperationSourceOver
 			           fraction:1.0];
 		}
 	} else {
-		// TUN active (full tunnel encapsulation): crisp rounded tunnel frame around icon
-		NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.25, 1.75, 19.5, 18.5)
-		                                                      xRadius:4.6
-		                                                      yRadius:4.6];
-		[frame setLineWidth:1.3];
-		[[[NSColor blackColor] colorWithAlphaComponent:0.92] setStroke];
+		// TUN active (full tunnel encapsulation): refined 17.5x16pt tunnel frame matching native macOS badge height
+		NSBezierPath *frame = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.25, 3.0, 17.5, 16.0)
+		                                                      xRadius:4.0
+		                                                      yRadius:4.0];
+		[frame setLineWidth:1.15];
+		[[[NSColor blackColor] colorWithAlphaComponent:0.90] setStroke];
 		[frame stroke];
 
 		if (iconImg) {
-			[iconImg drawInRect:NSMakeRect(4.4, 4.4, 13.2, 13.2)
+			[iconImg drawInRect:NSMakeRect(4.0, 5.0, 12.0, 12.0)
 			           fromRect:NSZeroRect
 			          operation:NSCompositingOperationSourceOver
 			           fraction:1.0];
@@ -55,13 +55,13 @@ static void vaneDrawStateIcon(
 
 		// Both System Proxy + TUN active: clean knocked-out corner dot at bottom-right
 		if (sysProxyOn) {
-			NSBezierPath *halo = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(15.3, 0.3, 6.4, 6.4)];
+			NSBezierPath *halo = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(14.6, 1.4, 5.6, 5.6)];
 			[[NSColor clearColor] setFill];
 			[NSGraphicsContext currentContext].compositingOperation = NSCompositingOperationCopy;
 			[halo fill];
 			[NSGraphicsContext currentContext].compositingOperation = NSCompositingOperationSourceOver;
 
-			NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(16.6, 1.6, 3.8, 3.8)];
+			NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(15.7, 2.5, 3.4, 3.4)];
 			[[NSColor blackColor] setFill];
 			[dot fill];
 		}
@@ -73,7 +73,7 @@ static void vaneDrawStateIcon(
 }
 
 // Renders a 2x Retina macOS menu bar template image reflecting live System Proxy & TUN state,
-// optionally paired with an ultra-compact two-row stacked upload/download speed readout.
+// sized strictly to Apple HIG optical scale (15-16pt mark inside 22pt menu bar height).
 static unsigned char *vaneRenderMenuBarTemplatePNG(
 	const void *iconBytes,
 	int iconLen,
@@ -86,7 +86,7 @@ static unsigned char *vaneRenderMenuBarTemplatePNG(
 ) {
 	if (outLen) *outLen = 0;
 	@autoreleasepool {
-		const CGFloat ptW = showSpeed ? 66.0 : 22.0;
+		const CGFloat ptW = showSpeed ? 60.0 : 20.0;
 		const CGFloat ptH = 22.0;
 		const NSInteger pxW = (NSInteger)(ptW * 2.0);
 		const NSInteger pxH = (NSInteger)(ptH * 2.0);
@@ -120,16 +120,16 @@ static unsigned char *vaneRenderMenuBarTemplatePNG(
 		[[NSColor clearColor] set];
 		NSRectFill(NSMakeRect(0, 0, ptW, ptH));
 
-		// 1. Draw state-aware icon in [0..22, 0..22]
+		// 1. Draw state-aware icon in [0..20, 0..22]
 		vaneDrawStateIcon(iconBytes, iconLen, sysProxyOn != 0, tunOn != 0);
 
-		// 2. Optionally draw crisp two-row stacked tabular speeds in [22..65]
+		// 2. Optionally draw ultra-compact two-row stacked tabular speeds in [20..59]
 		if (showSpeed) {
 			NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
 			[ps setAlignment:NSTextAlignmentRight];
 			[ps setLineBreakMode:NSLineBreakByClipping];
 
-			NSFont *font = [NSFont monospacedDigitSystemFontOfSize:8.5 weight:NSFontWeightMedium];
+			NSFont *font = [NSFont monospacedDigitSystemFontOfSize:8.0 weight:NSFontWeightMedium];
 			CGFloat textAlpha = (sysProxyOn || tunOn) ? 1.0 : 0.45;
 			NSDictionary *upAttrs = @{
 				NSFontAttributeName: font,
@@ -146,8 +146,8 @@ static unsigned char *vaneRenderMenuBarTemplatePNG(
 			NSString *downStr = downCStr ? [NSString stringWithUTF8String:downCStr] : @"";
 
 			// AppKit non-flipped y increases upward in [0..22]
-			[upStr drawInRect:NSMakeRect(22.0, 10.5, 43.0, 10.5) withAttributes:upAttrs];
-			[downStr drawInRect:NSMakeRect(22.0, 1.0, 43.0, 10.5) withAttributes:downAttrs];
+			[upStr drawInRect:NSMakeRect(20.0, 10.8, 39.0, 9.8) withAttributes:upAttrs];
+			[downStr drawInRect:NSMakeRect(20.0, 1.8, 39.0, 9.8) withAttributes:downAttrs];
 
 			[ps release];
 		}

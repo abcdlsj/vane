@@ -195,7 +195,11 @@ export const App: React.FC = () => {
 
         {/* Clean Brand Row (draggable) */}
         <div className="px-4 pb-5 flex items-center gap-2.5 shrink-0 drag-region">
-          <img src="/appicon.svg" alt="Vane" className="w-6 h-6 rounded-[6px] shrink-0" />
+          <img
+            src="/appicon.png"
+            alt="Vane"
+            className="w-6 h-6 rounded-[6px] shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/8 dark:ring-white/10"
+          />
           <span className="text-[14.5px] font-semibold tracking-[-0.02em] leading-none">Vane</span>
         </div>
 

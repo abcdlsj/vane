@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="build/appicon.svg" width="112" alt="Vane icon" />
+  <img src="build/appicon.png" width="128" alt="Vane icon" />
 </p>
 
 <h1 align="center">Vane</h1>

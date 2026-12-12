@@ -151,7 +151,11 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
       {/* Top Quiet Header: Brand + Scene Switcher + Minimal Icon Actions */}
       <div className="px-4 h-11 flex items-center justify-between gap-2 border-b border-[var(--line)]">
         <div className="flex items-center gap-2 min-w-0">
-          <img src="/appicon.svg" alt="Vane" className="w-5 h-5 rounded-[5px] shrink-0" />
+          <img
+            src="/appicon.png"
+            alt="Vane"
+            className="w-5 h-5 rounded-[5px] shrink-0 shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-black/8"
+          />
           <div className="relative">
             <button
               type="button"

@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/abcdlsj/vane/frontend"
 	"github.com/abcdlsj/vane/internal/daemon"
@@ -39,18 +40,18 @@ func main() {
 		endpoint   string
 		singBoxBin string
 		serveHTTP  string
+		demoMode   bool
 	)
 	flag.StringVar(&dataDir, "data-dir", "", "Directory for Vane config and SQLite state")
 	flag.StringVar(&endpoint, "socket", ipc.DefaultEndpoint(), "Daemon IPC endpoint")
 	flag.StringVar(&singBoxBin, "sing-box", "", "Optional path to sing-box binary (omit for safe isolated mode)")
 	flag.StringVar(&serveHTTP, "serve-http", "", "Optional loopback HTTP address (e.g. 127.0.0.1:19198) to serve UI headlessly without opening native window")
+	flag.BoolVar(&demoMode, "demo", false, "Run with clean synthetic demo data in an ephemeral workspace (ideal for screenshots)")
 	flag.Parse()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Check if an external vaned daemon is already running; if not, boot an
-	// embedded daemon and also expose the local IPC socket for the `vane` CLI.
 	var (
 		embedded   *daemon.Daemon
 		apiHandler http.Handler
@@ -88,16 +89,30 @@ func main() {
 		}
 	}
 
-	probeClient := ipc.NewClient(endpoint)
-	var pingOut map[string]any
-	if err := probeClient.Get(ctx, "/v1/status", &pingOut); err == nil {
-		log.Printf("connected to external vaned at %s", endpoint)
-		apiHandler = newIPCProxyHandler(probeClient)
-	} else {
+	// In --demo mode, always boot an isolated ephemeral daemon so we never touch
+	// the user's real config, database, or live daemon socket.
+	attachedExternal := false
+	if !demoMode {
+		probeClient := ipc.NewClient(endpoint)
+		var pingOut map[string]any
+		if err := probeClient.Get(ctx, "/v1/status", &pingOut); err == nil {
+			log.Printf("connected to external vaned at %s", endpoint)
+			apiHandler = newIPCProxyHandler(probeClient)
+			attachedExternal = true
+		}
+	}
+
+	if !attachedExternal {
+		daemonEndpoint := endpoint
+		if demoMode {
+			daemonEndpoint = "" // Ephemeral demo mode does not hijack default IPC socket
+		}
 		d, err := daemon.New(daemon.Options{
-			DataDir:    dataDir,
-			Endpoint:   endpoint,
-			SingBoxBin: singBoxBin,
+			DataDir:        dataDir,
+			Endpoint:       daemonEndpoint,
+			SingBoxBin:     singBoxBin,
+			Demo:           demoMode,
+			EnableTCPProbe: !demoMode,
 			OnChange: func(_ string) {
 				go updateTrayLabel()
 			},
@@ -110,7 +125,11 @@ func main() {
 		}
 		embedded = d
 		apiHandler = d.Handler()
-		log.Printf("started embedded vaned on %s", endpoint)
+		if demoMode {
+			log.Printf("started Vane in ephemeral --demo mode")
+		} else {
+			log.Printf("started embedded vaned on %s", daemonEndpoint)
+		}
 	}
 	defer func() {
 		if embedded != nil {
@@ -125,11 +144,19 @@ func main() {
 	staticServer := http.FileServer(http.FS(distFS))
 
 	var (
-		mainWin *application.WebviewWindow
-		popWin  *application.WebviewWindow
-		fitMu   sync.Mutex
-		popH    = 500
+		mainWin        *application.WebviewWindow
+		popWin         *application.WebviewWindow
+		ensureWebView  func()
+		revealMainOnce sync.Once
+		fitMu          sync.Mutex
+		popH           = 324
 	)
+
+	revealMain := func() {
+		revealMainOnce.Do(func() {
+			showAndActivateWindow(mainWin, ensureWebView, 220*time.Millisecond)
+		})
+	}
 
 	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -137,6 +164,12 @@ func main() {
 			r2 := r.Clone(r.Context())
 			r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
 			apiHandler.ServeHTTP(w, r2)
+			return
+		case r.URL.Path == "/api/window/ready" && r.Method == http.MethodPost:
+			if mainWin != nil {
+				revealMain()
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		case r.URL.Path == "/api/window/show-main" && r.Method == http.MethodPost:
 			tab := r.URL.Query().Get("tab")
@@ -147,8 +180,7 @@ func main() {
 				if tab != "" {
 					mainWin.ExecJS(fmt.Sprintf("window.location.hash = '#/%s';", tab))
 				}
-				mainWin.Show()
-				mainWin.Focus()
+				showAndActivateWindow(mainWin, ensureWebView, 120*time.Millisecond)
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -156,11 +188,11 @@ func main() {
 			var payload struct {
 				Height int `json:"height"`
 			}
-			if json.NewDecoder(r.Body).Decode(&payload) == nil && payload.Height >= 260 && payload.Height <= 680 {
+			if json.NewDecoder(r.Body).Decode(&payload) == nil && payload.Height >= 220 && payload.Height <= 680 {
 				fitMu.Lock()
 				if popWin != nil && payload.Height != popH {
 					popH = payload.Height
-					popWin.SetSize(356, payload.Height)
+					popWin.SetSize(336, payload.Height)
 				}
 				fitMu.Unlock()
 			}
@@ -170,7 +202,7 @@ func main() {
 		staticServer.ServeHTTP(w, r)
 	})
 
-	// Optional headless HTTP server mode for automated UI inspection & verification
+	// Optional headless HTTP server mode for automated UI inspection & screenshots
 	if serveHTTP != "" {
 		log.Printf("Vane headless HTTP console listening on http://%s", serveHTTP)
 		if err := http.ListenAndServe(serveHTTP, rootHandler); err != nil {
@@ -191,18 +223,30 @@ func main() {
 		},
 	})
 
+	bgColor := application.NewRGB(0xFF, 0xFF, 0xFF)
+	if embedded != nil && embedded.GetPreferences().Theme == "dark" {
+		bgColor = application.NewRGB(0x14, 0x14, 0x16)
+	}
+
 	mainWin = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "Vane",
 		Width:            1180,
 		Height:           760,
 		MinWidth:         940,
 		MinHeight:        620,
-		BackgroundColour: application.NewRGB(0xFF, 0xFF, 0xFF),
+		Hidden:           true, // Revealed on first frontend paint to avoid blank-white flash
+		BackgroundColour: bgColor,
 		URL:              "/",
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBarHidden,
 			Backdrop: application.MacBackdropNormal,
 		},
+	})
+	ensureWebView = attachNativeWebViewConfig(app, mainWin)
+
+	// Guaranteed fallback reveal in case frontend ready ping takes > 400ms
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		time.AfterFunc(400*time.Millisecond, revealMain)
 	})
 
 	if runtime.GOOS == "darwin" {
@@ -214,7 +258,7 @@ func main() {
 
 	popWin = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:           "Vane",
-		Width:           356,
+		Width:           336,
 		Height:          popH,
 		Frameless:       true,
 		Hidden:          true,
@@ -248,10 +292,9 @@ func main() {
 	menu := app.NewMenu()
 	menu.Add("Open Vane Console").OnClick(func(*application.Context) {
 		popWin.Hide()
-		mainWin.Show()
-		mainWin.Focus()
+		showAndActivateWindow(mainWin, ensureWebView, 120*time.Millisecond)
 	})
-	menu.Add("Run Same-Window Benchmark").OnClick(func(*application.Context) {
+	menu.Add("Run Benchmark").OnClick(func(*application.Context) {
 		if embedded != nil {
 			go func() {
 				_ = embedded.Benchmark(ctx, "")
@@ -271,8 +314,7 @@ func main() {
 	updateTrayLabel()
 
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
-		mainWin.Show()
-		mainWin.Focus()
+		showAndActivateWindow(mainWin, ensureWebView, 120*time.Millisecond)
 	})
 
 	if err := app.Run(); err != nil {

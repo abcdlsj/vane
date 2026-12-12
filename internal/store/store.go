@@ -221,8 +221,8 @@ func (s *Store) ListEvents(limit int, kind string) ([]model.EventRecord, error) 
 
 func (s *Store) GetPreferences() model.UIPreferences {
 	prefs := model.UIPreferences{
-		Theme:    "light",
-		Font:     "system",
+		Theme:    "system",
+		Font:     "geist",
 		Language: "en",
 	}
 	rows, err := s.db.Query(`SELECT key, val FROM prefs`)

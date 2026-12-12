@@ -45,20 +45,25 @@ export const TrafficView: React.FC<Props> = ({ snapshot, lang, onTraceDomain }) 
 
   return (
     <div className="space-y-6">
-      <header className="pb-5 border-b border-[var(--line)] flex items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[22px] font-semibold tracking-[-0.025em]">{t(lang, 'trafficTitle')}</h1>
-          <p className="text-[13px] text-[var(--fg-2)] mt-1">{t(lang, 'trafficSub')}</p>
-        </div>
-        <div className="flex items-center gap-5 mono text-[13px] whitespace-nowrap shrink-0">
-          <span>
-            <span className="text-[var(--fg-3)] mr-1.5">{t(lang, 'upload')}</span>
-            <strong>{formatBytesPerSec(snapshot.up_bps)}</strong>
-          </span>
-          <span>
-            <span className="text-[var(--fg-3)] mr-1.5">{t(lang, 'download')}</span>
-            <strong style={{ color: 'var(--ok)' }}>{formatBytesPerSec(snapshot.down_bps)}</strong>
-          </span>
+      <header className="pb-5 border-b border-[var(--line)] flex items-end justify-between gap-6 drag-region">
+        <h1 className="text-[22px] font-semibold tracking-[-0.025em]">{t(lang, 'trafficTitle')}</h1>
+        <div className="flex items-end gap-8 shrink-0">
+          <div className="text-right">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-3)] mb-1">
+              {t(lang, 'upload')}
+            </div>
+            <div className="display-num text-[26px] text-[var(--fg-2)]">
+              {formatBytesPerSec(snapshot.up_bps)}
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-3)] mb-1">
+              {t(lang, 'download')}
+            </div>
+            <div className="display-num text-[26px]" style={{ color: 'var(--ok)' }}>
+              {formatBytesPerSec(snapshot.down_bps)}
+            </div>
+          </div>
         </div>
       </header>
 

@@ -1,12 +1,11 @@
 version: '3'
 
 vars:
-  APP_NAME: "vane-desktop"
   BIN_DIR: "bin"
 
 tasks:
   icons:
-    desc: Generate appicon (.svg, .png, .icns, .ico) and retina tray icons
+    desc: Generate minimal abstract appicon (.svg, .png, .icns, .ico) and retina tray icons
     cmds:
       - python3 scripts/generate-icons.py
 
@@ -23,18 +22,22 @@ tasks:
       - go build -trimpath -ldflags="-w -s" -o {{.BIN_DIR}}/vaned ./cmd/vaned
       - go build -trimpath -ldflags="-w -s" -o {{.BIN_DIR}}/vane ./cmd/vane
 
-  build:desktop:
-    desc: Build the Wails v3 desktop app (includes embedded frontend & tray icons)
-    deps: [frontend]
+  build:macos:
+    desc: Build and codesign macOS Vane.app bundle plus CLI binaries
     cmds:
-      - mkdir -p {{.BIN_DIR}}
-      - CGO_ENABLED=1 go build -tags production -trimpath -ldflags="-w -s" -o {{.BIN_DIR}}/{{.APP_NAME}} ./cmd/desktop
+      - bash scripts/build-macos-app.sh
 
-  build:all:
-    desc: Build icons, frontend, daemon, CLI, and desktop binary
-    deps: [icons, build:cli, build:desktop]
+  demo:
+    desc: Launch signed Vane.app in ephemeral --demo mode for previews & screenshots
+    cmds:
+      - ./bin/Vane.app/Contents/MacOS/Vane --demo
+
+  screenshots:
+    desc: Regenerate Retina README screenshots using --demo mode
+    cmds:
+      - bash scripts/capture-screenshots.sh
 
   test:
-    desc: Run all isolated Go unit and integration tests
+    desc: Run all isolated Go unit, native macOS, and integration tests
     cmds:
-      - go test -v ./...
+      - CGO_ENABLED=1 go test -v -count=1 ./...

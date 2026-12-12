@@ -77,12 +77,9 @@ export const DoctorView: React.FC<Props> = ({ lang, initialDomain, onRefreshSnap
   return (
     <div className="space-y-6">
       {/* Header */}
-      <header className="pb-5 border-b border-[var(--line)] flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[22px] font-semibold tracking-[-0.025em]">{t(lang, 'doctorTitle')}</h1>
-          <p className="text-[13px] text-[var(--fg-2)] mt-1">{t(lang, 'doctorSub')}</p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
+      <header className="pb-5 border-b border-[var(--line)] flex flex-wrap items-center justify-between gap-4 drag-region">
+        <h1 className="text-[22px] font-semibold tracking-[-0.025em]">{t(lang, 'doctorTitle')}</h1>
+        <div className="flex items-center gap-2 shrink-0 no-drag">
           <button
             type="button"
             onClick={copyDiagnosticJSON}
@@ -223,10 +220,7 @@ export const DoctorView: React.FC<Props> = ({ lang, initialDomain, onRefreshSnap
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-9">
           {/* Same-window Benchmark */}
           <div>
-            <div className="flex items-baseline justify-between mb-3">
-              <h3 className="text-[13.5px] font-semibold">{t(lang, 'benchmarkTitle')}</h3>
-              <span className="text-[11.5px] text-[var(--fg-3)] mono">gstatic/204</span>
-            </div>
+            <h3 className="text-[13.5px] font-semibold mb-3">{t(lang, 'benchmarkTitle')}</h3>
             <div className="divide-y divide-[var(--line)]">
               {report.benchmarks.map((b) => (
                 <div key={b.tag} className="py-2.5 flex items-center justify-between gap-3 text-[13px]">
@@ -237,12 +231,12 @@ export const DoctorView: React.FC<Props> = ({ lang, initialDomain, onRefreshSnap
                     <span className="font-medium truncate">{b.tag}</span>
                     <span className="mono text-[11px] text-[var(--fg-3)] shrink-0">{b.type}</span>
                   </div>
-                  <div className="flex items-center gap-3 mono text-[12px] shrink-0">
+                  <div className="flex items-center gap-4 mono text-[12px] shrink-0">
                     <span
-                      className="text-[11px] px-1.5 py-0.5 rounded whitespace-nowrap"
+                      className="text-[11px] whitespace-nowrap"
                       style={{
-                        background: b.qos_suspect ? 'var(--err-soft)' : 'var(--ok-soft)',
-                        color: b.qos_suspect ? 'var(--err)' : 'var(--ok)',
+                        color: b.qos_suspect ? 'var(--err)' : 'var(--fg-3)',
+                        fontWeight: b.qos_suspect ? 600 : 400,
                       }}
                     >
                       {b.qos_suspect ? t(lang, 'qosSuspect') : t(lang, 'qosClean')}
@@ -259,10 +253,7 @@ export const DoctorView: React.FC<Props> = ({ lang, initialDomain, onRefreshSnap
           {/* Tunnels + Recent Events */}
           <div className="space-y-6">
             <div>
-              <div className="flex items-baseline justify-between mb-3">
-                <h3 className="text-[13.5px] font-semibold">{t(lang, 'tunnelsAudit')}</h3>
-                <span className="text-[11.5px] text-[var(--fg-3)] mono">{report.checks.length} checks</span>
-              </div>
+              <h3 className="text-[13.5px] font-semibold mb-3">{t(lang, 'tunnelsAudit')}</h3>
               <div className="divide-y divide-[var(--line)]">
                 {report.checks.map((c) => (
                   <div key={c.name} className="py-2 flex items-center justify-between gap-3 text-[12.5px]" title={c.message}>

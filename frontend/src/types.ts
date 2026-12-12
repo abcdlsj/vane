@@ -81,6 +81,8 @@ export interface TopologySnapshot {
   mode: 'sing-box' | 'isolated'
   engine_version: string
   revision: number
+  system_proxy: boolean
+  mixed_port: number
   tun_enabled: boolean
   tun_address: string
   fake_ip_pool: string

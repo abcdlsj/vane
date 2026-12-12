@@ -7,18 +7,22 @@ interface Props {
   open: boolean
   prefs: UIPreferences
   tunEnabled: boolean
+  systemProxyEnabled: boolean
   onClose: () => void
   onUpdatePrefs: (next: UIPreferences) => void
   onToggleTUN: (enabled: boolean) => void
+  onToggleSystemProxy: (enabled: boolean) => void
 }
 
 export const SettingsModal: React.FC<Props> = ({
   open,
   prefs,
   tunEnabled,
+  systemProxyEnabled,
   onClose,
   onUpdatePrefs,
   onToggleTUN,
+  onToggleSystemProxy,
 }) => {
   if (!open) return null
   const lang: Lang = prefs.language
@@ -35,7 +39,7 @@ export const SettingsModal: React.FC<Props> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[440px] rounded-2xl bg-[var(--bg-canvas)] border border-[var(--line-strong)] shadow-2xl overflow-hidden"
+        className="w-full max-w-[420px] rounded-2xl bg-[var(--bg-canvas)] border border-[var(--line-strong)] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-[var(--line)] flex items-center justify-between">
@@ -56,9 +60,9 @@ export const SettingsModal: React.FC<Props> = ({
             <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-sidebar)] border border-[var(--line)]">
               {(
                 [
-                  ['system', t(lang, 'themeSystem'), SunMoonIcon],
                   ['light', t(lang, 'themeLight'), SunIcon],
                   ['dark', t(lang, 'themeDark'), MoonIcon],
+                  ['system', t(lang, 'themeSystem'), SunMoonIcon],
                 ] as const
               ).map(([v, label, Icon]) => (
                 <button
@@ -75,33 +79,7 @@ export const SettingsModal: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Font Family Switcher: System vs Geist */}
-          <div className="py-3.5 space-y-1.5">
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'typography')}</span>
-              <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-sidebar)] border border-[var(--line)]">
-                {(
-                  [
-                    ['system', t(lang, 'fontSystem')],
-                    ['geist', t(lang, 'fontGeist')],
-                  ] as const
-                ).map(([v, label]) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onClick={() => onUpdatePrefs({ ...prefs, font: v })}
-                    className="h-7 px-3 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors"
-                    style={segBtn(prefs.font === v)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <p className="text-[11.5px] text-[var(--fg-3)]">{t(lang, 'fontHint')}</p>
-          </div>
-
-          {/* Language (i18n: EN / 中文) */}
+          {/* Language (EN / 中文) */}
           <div className="py-3.5 flex items-center justify-between gap-4">
             <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'language')}</span>
             <div className="inline-flex p-0.5 rounded-lg bg-[var(--bg-sidebar)] border border-[var(--line)]">
@@ -124,23 +102,36 @@ export const SettingsModal: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* TUN Setting */}
-          <div className="py-3.5 last:pb-0 space-y-1.5">
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-[13px] font-medium">{t(lang, 'tunSetting')}</span>
-              <button
-                type="button"
-                onClick={() => onToggleTUN(!tunEnabled)}
-                className="w-10 h-5.5 rounded-full relative transition-colors cursor-pointer shrink-0"
-                style={{ background: tunEnabled ? 'var(--ok)' : 'var(--line-strong)' }}
-              >
-                <span
-                  className="block w-4 h-4 rounded-full bg-white shadow-sm transition-transform"
-                  style={{ transform: tunEnabled ? 'translateX(21px)' : 'translateX(3px)' }}
-                />
-              </button>
-            </div>
-            <p className="text-[11.5px] text-[var(--fg-3)] leading-relaxed">{t(lang, 'tunSettingHint')}</p>
+          {/* System Proxy */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'sysProxySetting')}</span>
+            <button
+              type="button"
+              onClick={() => onToggleSystemProxy(!systemProxyEnabled)}
+              className="w-10 h-5.5 rounded-full relative transition-colors cursor-pointer shrink-0"
+              style={{ background: systemProxyEnabled ? 'var(--ok)' : 'var(--line-strong)' }}
+            >
+              <span
+                className="block w-4 h-4 rounded-full bg-white shadow-sm transition-transform"
+                style={{ transform: systemProxyEnabled ? 'translateX(21px)' : 'translateX(3px)' }}
+              />
+            </button>
+          </div>
+
+          {/* TUN Mode */}
+          <div className="py-3.5 last:pb-0 flex items-center justify-between gap-4">
+            <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'tunSetting')}</span>
+            <button
+              type="button"
+              onClick={() => onToggleTUN(!tunEnabled)}
+              className="w-10 h-5.5 rounded-full relative transition-colors cursor-pointer shrink-0"
+              style={{ background: tunEnabled ? 'var(--ok)' : 'var(--line-strong)' }}
+            >
+              <span
+                className="block w-4 h-4 rounded-full bg-white shadow-sm transition-transform"
+                style={{ transform: tunEnabled ? 'translateX(21px)' : 'translateX(3px)' }}
+              />
+            </button>
           </div>
         </div>
       </div>

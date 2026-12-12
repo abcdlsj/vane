@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react'
-import { formatBytesPerSec } from '../api'
 import { type Lang, t } from '../i18n'
 import type { NodeStatus, TopologySnapshot } from '../types'
 import { ArrowRightIcon, CheckIcon, RadarIcon, RouteIcon } from './Icons'
@@ -110,9 +109,9 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
     [snapshot.nodes, selectedTag],
   )
 
-  const rowGap = 46
-  const topPad = 42
-  const svgH = Math.max(250, topPad + exits.length * rowGap + 12)
+  const rowGap = exits.length > 6 ? 40 : 46
+  const topPad = 40
+  const svgH = Math.max(250, topPad + exits.length * rowGap + 10)
   const tunY = topPad + Math.max(0, (exits.length - 2) * rowGap) / 2
   const bypassY = topPad + (exits.length - 1) * rowGap
 
@@ -140,25 +139,6 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
 
   return (
     <section className="pb-6 border-b border-[var(--line)]">
-      {/* Subtle section header */}
-      <div className="flex items-center justify-between gap-4 mb-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-3)] whitespace-nowrap">
-            {t(lang, 'liveTopology')}
-          </span>
-          <span className="text-[12px] text-[var(--fg-3)] truncate hidden sm:inline">
-            {t(lang, 'topologyHint')}
-          </span>
-        </div>
-        <div className="flex items-center gap-4 text-[12px] text-[var(--fg-2)] mono whitespace-nowrap shrink-0">
-          <span>↑ {formatBytesPerSec(snapshot.up_bps)}</span>
-          <span>↓ {formatBytesPerSec(snapshot.down_bps)}</span>
-          <span className="text-[var(--fg-3)]">
-            {snapshot.active_conns} {t(lang, 'conns')}
-          </span>
-        </div>
-      </div>
-
       {/* Frameless Architectural SVG Canvas */}
       <div className="w-full overflow-x-auto">
         <svg
@@ -169,10 +149,10 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
           <text x="0" y="14" fill="var(--fg-3)" fontSize="10" fontWeight="600" letterSpacing="0.08em">
             {t(lang, 'colInterface').toUpperCase()}
           </text>
-          <text x="234" y="14" fill="var(--fg-3)" fontSize="10" fontWeight="600" letterSpacing="0.08em">
+          <text x="218" y="14" fill="var(--fg-3)" fontSize="10" fontWeight="600" letterSpacing="0.08em">
             {t(lang, 'colTunnel').toUpperCase()}
           </text>
-          <text x="510" y="14" fill="var(--fg-3)" fontSize="10" fontWeight="600" letterSpacing="0.08em">
+          <text x="484" y="14" fill="var(--fg-3)" fontSize="10" fontWeight="600" letterSpacing="0.08em">
             {t(lang, 'colExit').toUpperCase()}
           </text>
 
@@ -187,44 +167,44 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
 
           {/* Trunk Lines: Interface -> TUN & Interface -> Bypass */}
           <path
-            d={`M 164 ${tunY} C 196 ${tunY}, 200 ${tunY}, 230 ${tunY}`}
+            d={`M 152 ${tunY} C 182 ${tunY}, 186 ${tunY}, 214 ${tunY}`}
             fill="none"
             stroke="var(--fg)"
             strokeWidth="1.6"
             opacity={hoveredExit && hoveredExit === 'DIRECT' ? 0.16 : 0.72}
           />
           <path
-            d={`M 164 ${tunY} C 202 ${tunY}, 196 ${bypassY}, 230 ${bypassY}`}
+            d={`M 152 ${tunY} C 188 ${tunY}, 182 ${bypassY}, 214 ${bypassY}`}
             fill="none"
             stroke="var(--teal)"
             strokeWidth="1.25"
             opacity={hoveredExit && hoveredExit !== 'DIRECT' ? 0.14 : 0.6}
           />
 
-          {/* Middle Hub 1: sing-box TUN */}
-          <circle cx="238" cy={tunY} r="5" fill={snapshot.tun_enabled ? 'var(--ok)' : 'var(--fg)'} />
-          <text x="252" y={tunY - 3} fill="var(--fg)" fontSize="13" fontWeight="600">
-            sing-box {snapshot.tun_enabled ? 'TUN' : 'Core'}
+          {/* Middle Hub 1: sing-box */}
+          <circle cx="222" cy={tunY} r="5" fill={snapshot.tun_enabled ? 'var(--ok)' : 'var(--fg)'} />
+          <text x="236" y={tunY - 3} fill="var(--fg)" fontSize="13" fontWeight="600">
+            sing-box
           </text>
-          <text x="252" y={tunY + 14} fill="var(--fg-2)" fontSize="11" className="mono">
-            {snapshot.tun_address} · {snapshot.mode}
+          <text x="236" y={tunY + 14} fill="var(--fg-2)" fontSize="11" className="mono">
+            {snapshot.tun_address}
           </text>
 
           {/* Middle Hub 2: Isolated Tunnels / Bypass */}
-          <circle cx="238" cy={bypassY} r="4" fill="var(--teal)" />
-          <text x="252" y={bypassY - 3} fill="var(--fg)" fontSize="12.5" fontWeight="500">
+          <circle cx="222" cy={bypassY} r="4" fill="var(--teal)" />
+          <text x="236" y={bypassY - 3} fill="var(--fg)" fontSize="12.5" fontWeight="500">
             {t(lang, 'bypassHub')}
           </text>
-          <text x="252" y={bypassY + 14} fill="var(--fg-2)" fontSize="11" className="mono">
+          <text x="236" y={bypassY + 14} fill="var(--fg-2)" fontSize="11" className="mono">
             {tunnelSummary}
           </text>
 
           {/* Right Branches & Frameless Exit Nodes */}
           {exits.map((ex, idx) => {
             const y = topPad + idx * rowGap
-            const srcX = 414
+            const srcX = 392
             const srcY = ex.fromTunnel === 'bypass' ? bypassY : tunY
-            const dstX = 510
+            const dstX = 484
             const isDim = hoveredExit !== null && hoveredExit !== ex.id
             const isSel = selectedTag === ex.id
             const isHi = hoveredExit === ex.id || isSel
@@ -238,8 +218,8 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
                 ? 'var(--err)'
                 : 'var(--line-strong)'
 
-            const dPath = `M ${srcX} ${srcY} C ${srcX + 46} ${srcY}, ${dstX - 46} ${y}, ${dstX - 4} ${y}`
-            const sparkPath = buildSmoothSparkPath(ex.history, dstX + 188, y, 74, 12)
+            const dPath = `M ${srcX} ${srcY} C ${srcX + 44} ${srcY}, ${dstX - 44} ${y}, ${dstX - 4} ${y}`
+            const sparkPath = buildSmoothSparkPath(ex.history, dstX + 214, y, 70, 12)
 
             return (
               <g
@@ -288,9 +268,9 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
                 {/* Invisible Hit Plate (subtle tint ONLY on hover/select) */}
                 <rect
                   x={dstX - 8}
-                  y={y - 19}
-                  width="358"
-                  height="38"
+                  y={y - 18}
+                  width="380"
+                  height="36"
                   rx="8"
                   fill={isSel ? 'var(--bg-subtle)' : isHi ? 'var(--bg-hover)' : 'transparent'}
                 />

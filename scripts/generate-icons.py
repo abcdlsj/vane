@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Generate Vane app icon (SVG, 1024 PNG, macOS .icns, Windows .ico) and retina tray icons."""
+"""Generate minimal abstract geometric Vane icons (SVG, 1024 PNG, macOS .icns, Windows .ico, retina tray)."""
 
 import math
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,90 +20,142 @@ def superellipse_path(cx: float, cy: float, rx: float, ry: float, n: float = 5.0
     return "".join(pts) + "Z"
 
 
+def rounded_polygon(pts: list[tuple[float, float]], radius: float) -> str:
+    """Convert a closed polygon into a smooth SVG path with exact rounded corners."""
+    n = len(pts)
+    cmds: list[str] = []
+    for i in range(n):
+        p_prev = pts[(i - 1) % n]
+        p_curr = pts[i]
+        p_next = pts[(i + 1) % n]
+
+        v1x, v1y = p_prev[0] - p_curr[0], p_prev[1] - p_curr[1]
+        v2x, v2y = p_next[0] - p_curr[0], p_next[1] - p_curr[1]
+        len1 = math.hypot(v1x, v1y)
+        len2 = math.hypot(v2x, v2y)
+        r = min(radius, len1 * 0.42, len2 * 0.42)
+
+        s1x, s1y = p_curr[0] + (v1x / len1) * r, p_curr[1] + (v1y / len1) * r
+        s2x, s2y = p_curr[0] + (v2x / len2) * r, p_curr[1] + (v2y / len2) * r
+
+        if i == 0:
+            cmds.append(f"M {s1x:.2f} {s1y:.2f}")
+        else:
+            cmds.append(f"L {s1x:.2f} {s1y:.2f}")
+        cmds.append(f"Q {p_curr[0]:.2f} {p_curr[1]:.2f} {s2x:.2f} {s2y:.2f}")
+    cmds.append("Z")
+    return " ".join(cmds)
+
+
 def build_app_icon_svg() -> str:
+    """Minimal abstract Vane emblem: three non-overlapping faceted planes forming a sculptural V & slipstream."""
     plate = superellipse_path(512, 512, 412, 412, n=5.0, steps=360)
 
-    # 36 engraved precision dial ticks (cardinal every 90 deg, major every 30 deg)
-    ticks = []
-    for deg in range(0, 360, 10):
-        rad = math.radians(deg)
-        is_cardinal = deg % 90 == 0
-        is_major = deg % 30 == 0
-        r_outer = 328
-        r_inner = 294 if is_cardinal else (308 if is_major else 316)
-        sw = 6.5 if is_cardinal else (4.0 if is_major else 2.6)
-        op = 0.42 if is_cardinal else (0.24 if is_major else 0.13)
-        x1 = 512 + math.cos(rad) * r_inner
-        y1 = 512 + math.sin(rad) * r_inner
-        x2 = 512 + math.cos(rad) * r_outer
-        y2 = 512 + math.sin(rad) * r_outer
-        ticks.append(
-            f'    <line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" '
-            f'stroke="#E6ECF5" stroke-opacity="{op}" stroke-width="{sw}" stroke-linecap="round"/>'
-        )
-    ticks_svg = "\n".join(ticks)
+    # Exact 60-degree slope vectors: dx/dy = 1 / sqrt(3) ≈ 0.57735
+    # Plane A (Left descending anchor wing)
+    # Top edge y=336, bottom slanted cleanly parallel to the hero blade's left edge with a 30px negative-space gap.
+    k = 1.0 / math.sqrt(3.0)
+
+    # Hero Wing (Right ascending primary blade) — exact 60° axis
+    # Left edge passes through (458, 742) going up-right: x(y) = 458 + (742 - y) * k
+    # Width measured horizontally = 136px (perpendicular thickness = 117.8px)
+    hero_y_top = 266.0
+    hero_y_bot = 742.0
+    hero_x_bot_l = 452.0
+    hero_w = 134.0
+    hero_pts = [
+        (hero_x_bot_l + (hero_y_bot - hero_y_top) * k, hero_y_top),
+        (hero_x_bot_l + hero_w + (hero_y_bot - hero_y_top) * k, hero_y_top),
+        (hero_x_bot_l + hero_w, hero_y_bot),
+        (hero_x_bot_l, hero_y_bot),
+    ]
+
+    # Left Wing (Descending secondary blade) — mirrors at -60° and terminates cleanly
+    # along a line parallel to the Hero Wing's left edge separated by gap_h = 34px (perp gap ≈ 29.4px)
+    gap_h = 34.0
+    left_y_top = 344.0
+    left_w = 128.0
+    # Left edge of hero shifted left by gap_h: x_cut(y) = (hero_x_bot_l - gap_h) + (hero_y_bot - y) * k
+    # Left wing right edge: x_r(y) = x_start_r + (y - left_y_top) * k
+    # Left wing left edge:  x_l(y) = x_start_l + (y - left_y_top) * k
+    # Place left wing so its bottom-left corner reaches y=706 cleanly at the cut line:
+    y_cut_l = 706.0
+    x_cut_l = (hero_x_bot_l - gap_h) + (hero_y_bot - y_cut_l) * k
+    x_start_l = x_cut_l - (y_cut_l - left_y_top) * k
+    x_start_r = x_start_l + left_w
+    # Intersection of right edge x_start_r + (y - left_y_top)*k with cut line (hero_x_bot_l - gap_h) + (hero_y_bot - y)*k:
+    # 2*k*y = (hero_x_bot_l - gap_h) + hero_y_bot*k - x_start_r + left_y_top*k
+    y_cut_r = ((hero_x_bot_l - gap_h) + (hero_y_bot + left_y_top) * k - x_start_r) / (2.0 * k)
+    x_cut_r = x_start_r + (y_cut_r - left_y_top) * k
+    left_pts = [
+        (x_start_l, left_y_top),
+        (x_start_r, left_y_top),
+        (x_cut_r, y_cut_r),
+        (x_cut_l, y_cut_l),
+    ]
+
+    # Trailing Vane / Slipstream Fin (Lower-right parallel plane)
+    # Separated from Hero Wing's right edge by the exact same horizontal gap_h = 34px!
+    echo_y_top = 468.0
+    echo_y_bot = 742.0
+    echo_x_bot_l = hero_x_bot_l + hero_w + gap_h
+    echo_w = 104.0
+    echo_pts = [
+        (echo_x_bot_l + (echo_y_bot - echo_y_top) * k, echo_y_top),
+        (echo_x_bot_l + echo_w + (echo_y_bot - echo_y_top) * k, echo_y_top),
+        (echo_x_bot_l + echo_w, echo_y_bot),
+        (echo_x_bot_l, echo_y_bot),
+    ]
+
+    # Recenter and give luxury macOS icon breathing room (scale 0.87 around optical center)
+    all_pts = hero_pts + left_pts + echo_pts
+    min_x = min(p[0] for p in all_pts)
+    max_x = max(p[0] for p in all_pts)
+    min_y = min(p[1] for p in all_pts)
+    max_y = max(p[1] for p in all_pts)
+    cx = (min_x + max_x) / 2.0
+    cy = (min_y + max_y) / 2.0
+    scale = 0.87
+
+    def transform(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        return [(512.0 + (x - cx) * scale, 506.0 + (y - cy) * scale) for x, y in pts]
+
+    hero_d = rounded_polygon(transform(hero_pts), 16.0)
+    left_d = rounded_polygon(transform(left_pts), 16.0)
+    echo_d = rounded_polygon(transform(echo_pts), 14.0)
 
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <radialGradient id="bg-plate" cx="0.30" cy="0.16" r="0.96">
-      <stop offset="0%" stop-color="#2B313B"/>
-      <stop offset="48%" stop-color="#191D24"/>
-      <stop offset="100%" stop-color="#0D0F13"/>
+    <radialGradient id="bg" cx="0.32" cy="0.14" r="0.96">
+      <stop offset="0%" stop-color="#22252C"/>
+      <stop offset="50%" stop-color="#13151A"/>
+      <stop offset="100%" stop-color="#090A0D"/>
     </radialGradient>
 
-    <radialGradient id="dial-well" cx="0.50" cy="0.44" r="0.55">
-      <stop offset="0%" stop-color="#222730" stop-opacity="0.9"/>
-      <stop offset="72%" stop-color="#14181E" stop-opacity="0.95"/>
-      <stop offset="100%" stop-color="#0C0E12" stop-opacity="1"/>
-    </radialGradient>
-
-    <linearGradient id="rim-sheen" x1="0.2" y1="0" x2="0.8" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
-      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+    <linearGradient id="rim" x1="0.18" y1="0" x2="0.82" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="48%" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.11"/>
     </linearGradient>
 
-    <linearGradient id="ne-arc" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0%" stop-color="#34D399" stop-opacity="0.0"/>
-      <stop offset="55%" stop-color="#34D399" stop-opacity="0.72"/>
-      <stop offset="100%" stop-color="#6EE7B7" stop-opacity="0.95"/>
-    </linearGradient>
-
-    <linearGradient id="vane-lit" x1="0.1" y1="0.0" x2="0.9" y2="1.0">
+    <linearGradient id="hero-fill" x1="0.2" y1="0" x2="0.8" y2="1">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="52%" stop-color="#EEECE5"/>
-      <stop offset="100%" stop-color="#CAC5BA"/>
+      <stop offset="65%" stop-color="#ECEEF3"/>
+      <stop offset="100%" stop-color="#D4D8E2"/>
     </linearGradient>
 
-    <linearGradient id="vane-shade" x1="0.0" y1="0.1" x2="1.0" y2="0.9">
-      <stop offset="0%" stop-color="#ADB4C0"/>
-      <stop offset="55%" stop-color="#7A8290"/>
-      <stop offset="100%" stop-color="#4F5663"/>
+    <linearGradient id="left-fill" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#B5BCC9"/>
+      <stop offset="100%" stop-color="#767D8D"/>
     </linearGradient>
 
-    <linearGradient id="tail-lit" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#D6D3CA"/>
-      <stop offset="100%" stop-color="#9A9EA7"/>
+    <linearGradient id="echo-fill" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#697080"/>
+      <stop offset="100%" stop-color="#434855"/>
     </linearGradient>
 
-    <linearGradient id="tail-shade" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#767E8C"/>
-      <stop offset="100%" stop-color="#424854"/>
-    </linearGradient>
-
-    <radialGradient id="hub-jewel" cx="0.35" cy="0.30" r="0.70">
-      <stop offset="0%" stop-color="#A7F3D0"/>
-      <stop offset="42%" stop-color="#34D399"/>
-      <stop offset="100%" stop-color="#059669"/>
-    </radialGradient>
-
-    <filter id="vane-shadow" x="-30%" y="-30%" width="160%" height="170%">
-      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#040507" flood-opacity="0.72"/>
-      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#040507" flood-opacity="0.45"/>
-    </filter>
-
-    <filter id="jewel-glow" x="-60%" y="-60%" width="220%" height="220%">
-      <feDropShadow dx="0" dy="0" stdDeviation="14" flood-color="#34D399" flood-opacity="0.55"/>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.52"/>
     </filter>
 
     <clipPath id="plate-clip">
@@ -112,97 +163,62 @@ def build_app_icon_svg() -> str:
     </clipPath>
   </defs>
 
-  <!-- Base macOS Squircle Plate -->
-  <path d="{plate}" fill="url(#bg-plate)"/>
+  <!-- Deep obsidian macOS squircle -->
+  <path d="{plate}" fill="url(#bg)"/>
+  <path d="{plate}" fill="none" stroke="url(#rim)" stroke-width="3.5" clip-path="url(#plate-clip)"/>
 
-  <!-- Subtle architectural radial dial well -->
-  <g clip-path="url(#plate-clip)">
-    <circle cx="512" cy="512" r="348" fill="url(#dial-well)"/>
-    <circle cx="512" cy="512" r="348" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="3"/>
-    <circle cx="512" cy="512" r="246" fill="none" stroke="#E2E8F0" stroke-opacity="0.09" stroke-width="2.5"/>
-    <circle cx="512" cy="512" r="154" fill="none" stroke="#E2E8F0" stroke-opacity="0.07" stroke-width="2" stroke-dasharray="10 14"/>
-
-    <!-- Fine crosshair meridians -->
-    <line x1="210" y1="512" x2="814" y2="512" stroke="#E2E8F0" stroke-opacity="0.06" stroke-width="2"/>
-    <line x1="512" y1="210" x2="512" y2="814" stroke="#E2E8F0" stroke-opacity="0.06" stroke-width="2"/>
-
-    <!-- Engraved compass ticks -->
-{ticks_svg}
-
-    <!-- Active heading emerald telemetry arc (NE quadrant) -->
-    <path d="M 512 266 A 246 246 0 0 1 758 512" fill="none" stroke="url(#ne-arc)" stroke-width="6.5" stroke-linecap="round"/>
-
-    <!-- Secondary subtle routing orbital arc (SW quadrant) -->
-    <path d="M 294 624 A 246 246 0 0 0 434 745" fill="none" stroke="#93C5FD" stroke-opacity="0.28" stroke-width="4" stroke-linecap="round"/>
+  <!-- Three precision non-overlapping abstract planes -->
+  <g filter="url(#shadow)">
+    <path d="{left_d}" fill="url(#left-fill)"/>
+    <path d="{hero_d}" fill="url(#hero-fill)"/>
+    <path d="{echo_d}" fill="url(#echo-fill)"/>
   </g>
-
-  <!-- Inner specular bezel rim -->
-  <path d="{plate}" fill="none" stroke="url(#rim-sheen)" stroke-width="4" clip-path="url(#plate-clip)"/>
-
-  <!-- Sculptural Multi-Faceted Precision Vane Blade (42° NE heading) -->
-  <g filter="url(#vane-shadow)">
-    <g transform="translate(512 512) rotate(42)">
-      <!-- Machined tapered spine shaft unifying head, pivot hub, and tail -->
-      <polygon points="0,12 -16,42 -11,168 0,152" fill="url(#tail-lit)"/>
-      <polygon points="0,12 16,42 11,168 0,152" fill="url(#tail-shade)"/>
-
-      <!-- Tail counterweight stabilizer fins -->
-      <polygon points="-9,92 -66,188 -7,150" fill="url(#tail-lit)"/>
-      <polygon points="9,92 66,188 7,150" fill="url(#tail-shade)"/>
-      <polygon points="-7,150 -36,226 0,196" fill="#C4C9D2" opacity="0.92"/>
-      <polygon points="7,150 36,226 0,196" fill="#5D6472" opacity="0.95"/>
-
-      <!-- Main aerodynamic Vane spearhead (2 sculpted contrasting facets) -->
-      <polygon points="0,-278 -116,56 0,18" fill="url(#vane-lit)"/>
-      <polygon points="0,-278 116,56 0,18" fill="url(#vane-shade)"/>
-
-      <!-- Machined chamfer ribs inside wings for metallic precision -->
-      <polygon points="0,-210 -46,24 0,6" fill="#FFFFFF" opacity="0.34"/>
-      <polygon points="0,-210 46,24 0,6" fill="#1E232B" opacity="0.22"/>
-
-      <!-- Crisp center ridge specular line -->
-      <line x1="0" y1="-276" x2="0" y2="194" stroke="#FFFFFF" stroke-opacity="0.46" stroke-width="3" stroke-linecap="round"/>
-    </g>
-  </g>
-
-  <!-- Precision Center Pivot Assembly -->
-  <circle cx="512" cy="512" r="56" fill="#171B22" stroke="#E5E9F0" stroke-opacity="0.22" stroke-width="4"/>
-  <circle cx="512" cy="512" r="40" fill="#0E1116" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="2"/>
-  <g filter="url(#jewel-glow)">
-    <circle cx="512" cy="512" r="24" fill="url(#hub-jewel)"/>
-  </g>
-  <circle cx="504" cy="503" r="6.5" fill="#FFFFFF" opacity="0.72"/>
 </svg>
 '''
 
 
 def build_tray_svg() -> str:
-    """Monochrome 44x44 (@2x for 22pt macOS menu bar template icon) — bold sculpted vane + dial."""
-    return '''<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">
-  <!-- Outer subtle instrument dial ring with breaks for visual richness -->
-  <path d="M 10 8.5 A 16.5 16.5 0 0 1 34 8.5" fill="none" stroke="#000000" stroke-width="2.2" stroke-linecap="round" opacity="0.38"/>
-  <path d="M 35.5 14 A 16.5 16.5 0 0 1 34 35.5" fill="none" stroke="#000000" stroke-width="2.2" stroke-linecap="round" opacity="0.38"/>
-  <path d="M 30 37.2 A 16.5 16.5 0 0 1 8.5 30" fill="none" stroke="#000000" stroke-width="2.2" stroke-linecap="round" opacity="0.38"/>
-  <path d="M 6.8 24 A 16.5 16.5 0 0 1 8.5 14" fill="none" stroke="#000000" stroke-width="2.2" stroke-linecap="round" opacity="0.38"/>
+    """Crisp 44x44 (@2x for 22pt macOS menu bar template) matching the 3-plane abstract Vane geometry."""
+    k = 1.0 / math.sqrt(3.0)
+    # Scaled cleanly from 1024 -> 44 with slightly bolder spacing for crisp 22pt retina legibility
+    hero_pts = [
+        (18.8 + (35.5 - 8.5) * k, 8.5),
+        (18.8 + 6.4 + (35.5 - 8.5) * k, 8.5),
+        (18.8 + 6.4, 35.5),
+        (18.8, 35.5),
+    ]
+    gap = 2.4
+    y_top_l = 13.0
+    w_l = 6.1
+    y_cut_l = 33.4
+    x_cut_l = (18.8 - gap) + (35.5 - y_cut_l) * k
+    x_start_l = x_cut_l - (y_cut_l - y_top_l) * k
+    x_start_r = x_start_l + w_l
+    y_cut_r = ((18.8 - gap) + (35.5 + y_top_l) * k - x_start_r) / (2.0 * k)
+    x_cut_r = x_start_r + (y_cut_r - y_top_l) * k
+    left_pts = [
+        (x_start_l, y_top_l),
+        (x_start_r, y_top_l),
+        (x_cut_r, y_cut_r),
+        (x_cut_l, y_cut_l),
+    ]
+    echo_x = 18.8 + 6.4 + gap
+    echo_pts = [
+        (echo_x + (35.5 - 20.5) * k, 20.5),
+        (echo_x + 5.2 + (35.5 - 20.5) * k, 20.5),
+        (echo_x + 5.2, 35.5),
+        (echo_x, 35.5),
+    ]
 
-  <!-- Bold sculpted Vane needle with tail notch & hollow precision pivot -->
-  <g transform="translate(22 22) rotate(42)">
-    <path fill="#000000" fill-rule="evenodd" d="
-      M 0 -17.5
-      L 8.5 4.2
-      L 3.2 2.4
-      L 5.4 13.5
-      L 0 10.2
-      L -5.4 13.5
-      L -3.2 2.4
-      L -8.5 4.2
-      Z
-      M 0 -3.2
-      A 3.2 3.2 0 1 0 0 3.2
-      A 3.2 3.2 0 1 0 0 -3.2
-      Z
-    "/>
-  </g>
+    all_pts = hero_pts + left_pts + echo_pts
+    dx = 22.0 - (min(p[0] for p in all_pts) + max(p[0] for p in all_pts)) / 2.0
+    dy = 22.0 - (min(p[1] for p in all_pts) + max(p[1] for p in all_pts)) / 2.0
+    shift = lambda pts: [(x + dx, y + dy) for x, y in pts]
+
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">
+  <path d="{rounded_polygon(shift(left_pts), 1.1)}" fill="#000000" opacity="0.65"/>
+  <path d="{rounded_polygon(shift(hero_pts), 1.1)}" fill="#000000"/>
+  <path d="{rounded_polygon(shift(echo_pts), 1.0)}" fill="#000000" opacity="0.42"/>
 </svg>
 '''
 
@@ -228,7 +244,6 @@ def main() -> None:
     app_png = build_dir / "appicon.png"
     run(["rsvg-convert", "-w", "1024", "-h", "1024", str(app_svg), "-o", str(app_png)])
 
-    # Generate macOS .icns via iconutil
     iconset = build_dir / "appicon.iconset"
     if iconset.exists():
         shutil.rmtree(iconset)
@@ -250,27 +265,19 @@ def main() -> None:
     run(["iconutil", "-c", "icns", str(iconset), "-o", str(darwin_dir / "icon.icns")])
     shutil.rmtree(iconset)
 
-    # Generate Windows .ico via ImageMagick
     run([
         "magick", str(app_png),
         "-define", "icon:auto-resize=256,128,64,48,32,16",
         str(win_dir / "icon.ico"),
     ])
 
-    # Generate Tray template icons (@1x 22px, @2x 44px)
     tray_svg = tray_dir / "tray-template.svg"
     tray_svg.write_text(build_tray_svg(), encoding="utf-8")
     run(["rsvg-convert", "-w", "22", "-h", "22", str(tray_svg), "-o", str(tray_dir / "tray-template.png")])
     run(["rsvg-convert", "-w", "44", "-h", "44", str(tray_svg), "-o", str(tray_dir / "tray-template@2x.png")])
-    # Also copy 64px PNG for Windows tray color icon
     run(["rsvg-convert", "-w", "64", "-h", "64", str(app_svg), "-o", str(tray_dir / "tray-color.png")])
 
-    print("Icons generated successfully:")
-    print(f"  {app_svg}")
-    print(f"  {app_png}")
-    print(f"  {darwin_dir / 'icon.icns'}")
-    print(f"  {win_dir / 'icon.ico'}")
-    print(f"  {tray_dir / 'tray-template@2x.png'}")
+    print("Minimal abstract geometric Vane icons generated successfully.")
 
 
 if __name__ == "__main__":

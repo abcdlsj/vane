@@ -120,12 +120,9 @@ export const ConfigView: React.FC<Props> = ({ lang, onApplied }) => {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <header className="pb-5 border-b border-[var(--line)] flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[22px] font-semibold tracking-[-0.025em]">{t(lang, 'configTitle')}</h1>
-          <p className="text-[13px] text-[var(--fg-2)] mt-1">{t(lang, 'configSub')}</p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
+      <header className="pb-5 border-b border-[var(--line)] flex flex-wrap items-center justify-between gap-4 drag-region">
+        <h1 className="text-[22px] font-semibold tracking-[-0.025em]">{t(lang, 'configTitle')}</h1>
+        <div className="flex items-center gap-2 shrink-0 no-drag">
           <button
             type="button"
             disabled={busy}
@@ -224,11 +221,6 @@ export const ConfigView: React.FC<Props> = ({ lang, onApplied }) => {
             )
           })}
         </div>
-        {bundle && (
-          <span className="mono text-[11.5px] text-[var(--fg-3)] pb-2 whitespace-nowrap">
-            rev #{bundle.revision} · {bundle.scene_id}
-          </span>
-        )}
       </div>
 
       {/* Tab Body */}
@@ -277,10 +269,7 @@ export const ConfigView: React.FC<Props> = ({ lang, onApplied }) => {
               <div className="flex items-center gap-3 min-w-0">
                 <span className="mono text-[12.5px] font-semibold whitespace-nowrap">#{r.revision}</span>
                 {r.active && (
-                  <span
-                    className="text-[11px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap"
-                    style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }}
-                  >
+                  <span className="text-[11.5px] font-medium text-[var(--ok)] whitespace-nowrap">
                     {t(lang, 'activeRev')}
                   </span>
                 )}

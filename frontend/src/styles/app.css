@@ -3,8 +3,8 @@
 @import "@fontsource-variable/geist-mono";
 
 :root {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-mono: "Geist Mono Variable", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
 
   --bg-canvas: #FFFFFF;
   --bg-sidebar: #F6F6F4;
@@ -55,11 +55,6 @@
   --err-soft: rgba(248, 113, 113, 0.14);
 }
 
-[data-font="geist"] {
-  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-  --font-mono: "Geist Mono Variable", "SF Mono", ui-monospace, monospace;
-}
-
 * {
   box-sizing: border-box;
 }
@@ -73,6 +68,7 @@ html, body, #root {
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior: none;
 }
 
 .mono {
@@ -84,11 +80,30 @@ html, body, #root {
   font-variant-numeric: tabular-nums;
 }
 
+.display-num {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "cv01" 1, "ss01" 1;
+  font-weight: 350;
+  letter-spacing: -0.052em;
+  line-height: 0.94;
+}
+
+/* Native macOS / Windows frameless window dragging (Wails v3 best practices) */
 .drag-region {
   --wails-draggable: drag;
   -webkit-app-region: drag;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
+.drag-region button,
+.drag-region a,
+.drag-region input,
+.drag-region select,
+.drag-region textarea,
+.drag-region label,
+.drag-region [role="button"],
 .no-drag {
   --wails-draggable: no-drag;
   -webkit-app-region: no-drag;

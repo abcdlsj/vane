@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { api } from './api'
+import { api, formatBytesPerSec } from './api'
 import { ConfigView } from './components/ConfigView'
 import { DoctorView } from './components/DoctorView'
 import {
@@ -14,6 +14,7 @@ import {
   SettingsIcon,
   SlidersIcon,
   SunIcon,
+  SunMoonIcon,
 } from './components/Icons'
 import { PopoverView } from './components/PopoverView'
 import { SettingsModal } from './components/SettingsModal'
@@ -29,18 +30,37 @@ function resolveEffectiveTheme(mode: UIPreferences['theme']): 'light' | 'dark' {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
 
+function splitRate(bps: number): { num: string; unit: string } {
+  const formatted = formatBytesPerSec(bps)
+  const parts = formatted.split(' ')
+  return { num: parts[0] || '0', unit: parts[1] || 'B/s' }
+}
+
+function InlineSwitch({ active }: { active: boolean }) {
+  return (
+    <span
+      className="inline-flex items-center w-8 h-[18px] rounded-full transition-colors shrink-0 p-[2px]"
+      style={{ background: active ? 'var(--ok)' : 'var(--line-strong)' }}
+    >
+      <span
+        className="block w-[14px] h-[14px] rounded-full bg-white shadow-xs transition-transform"
+        style={{ transform: active ? 'translateX(14px)' : 'translateX(0px)' }}
+      />
+    </span>
+  )
+}
+
 export const App: React.FC = () => {
   const isPopover = useMemo(() => window.location.hash.startsWith('#/popover'), [])
   const [tab, setTab] = useState<NavTab>('topology')
   const [snapshot, setSnapshot] = useState<TopologySnapshot | null>(null)
   const [scenes, setScenes] = useState<Array<{ id: string; name: string }>>([
     { id: 'home', name: 'Home' },
-    { id: 'office', name: 'Office · Corp VPN' },
-    { id: 'public', name: 'Public Wi-Fi' },
+    { id: 'office', name: 'Office' },
   ])
   const [prefs, setPrefs] = useState<UIPreferences>({
-    theme: 'light',
-    font: 'system',
+    theme: 'system',
+    font: 'geist',
     language: 'en',
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -56,39 +76,46 @@ export const App: React.FC = () => {
     }
   }, [])
 
-  // Initial load + scenes + preferences
+  // Initial load + scenes + preferences + notify native window ready (zero-flicker reveal)
   useEffect(() => {
-    void refresh()
-    api
-      .getPrefs()
-      .then((p) => setPrefs(p))
-      .catch(() => {})
-    api
-      .getConfig()
-      .then((b) => {
-        if (b?.config?.scenes?.length) setScenes(b.config.scenes)
-      })
-      .catch(() => {})
+    Promise.all([
+      refresh(),
+      api
+        .getPrefs()
+        .then((p) => setPrefs(p))
+        .catch(() => {}),
+      api
+        .getConfig()
+        .then((b) => {
+          if (b?.config?.scenes?.length) setScenes(b.config.scenes)
+        })
+        .catch(() => {}),
+    ]).finally(() => {
+      if (!isPopover) {
+        requestAnimationFrame(() => {
+          void api.windowReady()
+        })
+      }
+    })
 
     const id = window.setInterval(() => {
       void refresh()
     }, 2500)
     return () => window.clearInterval(id)
-  }, [refresh])
+  }, [refresh, isPopover])
 
-  // Apply theme & font data attributes to document root immediately
+  // Apply resolved light/dark theme to document root immediately
   useEffect(() => {
     const apply = () => {
       document.documentElement.dataset.theme = resolveEffectiveTheme(prefs.theme)
-      document.documentElement.dataset.font = prefs.font
     }
     apply()
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
     mq.addEventListener('change', apply)
     return () => mq.removeEventListener('change', apply)
-  }, [prefs.theme, prefs.font])
+  }, [prefs.theme])
 
-  // Listen for hash tab switches triggered by Popover ("Open Console -> Doctor")
+  // Listen for hash tab switches triggered by Popover
   useEffect(() => {
     const syncHash = () => {
       const h = window.location.hash.replace(/^#\/?/, '')
@@ -101,38 +128,10 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('hashchange', syncHash)
   }, [])
 
-  // Keyboard shortcuts (⌘1-⌘4, ⌘K, ⌘,)
-  useEffect(() => {
-    if (isPopover) return
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return
-      if (e.key === '1') {
-        e.preventDefault()
-        setTab('topology')
-      } else if (e.key === '2') {
-        e.preventDefault()
-        setTab('traffic')
-      } else if (e.key === '3') {
-        e.preventDefault()
-        setTab('config')
-      } else if (e.key === '4') {
-        e.preventDefault()
-        setTab('doctor')
-      } else if (e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setTab('doctor')
-      } else if (e.key === ',') {
-        e.preventDefault()
-        setSettingsOpen((v) => !v)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [isPopover])
-
   const updatePrefs = async (next: UIPreferences) => {
-    setPrefs(next)
-    await api.savePrefs(next).catch(() => {})
+    const normalized: UIPreferences = { ...next, font: 'geist' }
+    setPrefs(normalized)
+    await api.savePrefs(normalized).catch(() => {})
   }
 
   const handleSwitch = async (group: string, outbound: string) => {
@@ -160,6 +159,11 @@ export const App: React.FC = () => {
     await refresh()
   }
 
+  const handleToggleSysProxy = async (enabled: boolean) => {
+    await api.setSystemProxy(enabled)
+    await refresh()
+  }
+
   const jumpToTrace = (domain: string) => {
     setTraceTarget(domain)
     setTab('doctor')
@@ -170,42 +174,40 @@ export const App: React.FC = () => {
   }
 
   const lang: Lang = prefs.language
-  const effectiveDark = resolveEffectiveTheme(prefs.theme) === 'dark'
   const primaryIface = snapshot?.interfaces.find((i) => i.primary) ?? snapshot?.interfaces[0]
   const proxyGrp = snapshot?.groups.find((g) => g.tag === 'PROXY')
+  const aiGrp = snapshot?.groups.find((g) => g.tag === 'AI')
+  const downRate = splitRate(snapshot?.down_bps ?? 0)
 
   const sceneIcon = (id: string) => {
     if (id === 'office') return <BuildingOfficeIcon size={13} strokeWidth={1.8} />
-    if (id === 'public') return <GlobeIcon size={13} strokeWidth={1.8} />
+    if (id === 'public' || id === 'travel') return <GlobeIcon size={13} strokeWidth={1.8} />
     return <HomeIcon size={13} strokeWidth={1.8} />
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden grid grid-cols-[204px_1fr] bg-[var(--bg-canvas)] text-[var(--fg)]">
-      {/* Left Calm Sidebar — Zero ugly bottom gray box */}
+    <div className="h-screen w-screen overflow-hidden grid grid-cols-[200px_1fr] bg-[var(--bg-canvas)] text-[var(--fg)]">
+      {/* Left Minimal Sidebar */}
       <aside className="bg-[var(--bg-sidebar)] border-r border-[var(--line)] flex flex-col min-h-0">
-        {/* Top drag safe-area for macOS hidden titlebar traffic lights */}
-        <div className="h-10 drag-region shrink-0" />
+        {/* Top 42px native drag strip aligned with macOS traffic lights */}
+        <div className="h-[42px] drag-region shrink-0" />
 
-        {/* Brand Header with Sculptural Vane Icon */}
+        {/* Clean Brand Row (draggable) */}
         <div className="px-4 pb-5 flex items-center gap-2.5 shrink-0 drag-region">
-          <img src="/appicon.svg" alt="Vane" className="w-7 h-7 rounded-[7px] shrink-0" />
-          <div className="min-w-0">
-            <div className="text-[14px] font-semibold tracking-[-0.015em] leading-tight">Vane</div>
-            <div className="text-[11px] text-[var(--fg-3)] mono leading-tight mt-0.5">v0.1.0</div>
-          </div>
+          <img src="/appicon.svg" alt="Vane" className="w-6 h-6 rounded-[6px] shrink-0" />
+          <span className="text-[14.5px] font-semibold tracking-[-0.02em] leading-none">Vane</span>
         </div>
 
         {/* Navigation */}
         <nav className="px-2.5 space-y-0.5 shrink-0">
           {(
             [
-              ['topology', t(lang, 'navTopology'), '⌘1', NetworkIcon],
-              ['traffic', t(lang, 'navTraffic'), '⌘2', ActivityIcon],
-              ['config', t(lang, 'navConfig'), '⌘3', SlidersIcon],
-              ['doctor', t(lang, 'navDoctor'), '⌘4', RadarIcon],
+              ['topology', t(lang, 'navTopology'), NetworkIcon],
+              ['traffic', t(lang, 'navTraffic'), ActivityIcon],
+              ['config', t(lang, 'navConfig'), SlidersIcon],
+              ['doctor', t(lang, 'navDoctor'), RadarIcon],
             ] as const
-          ).map(([id, label, kbd, Icon]) => {
+          ).map(([id, label, Icon]) => {
             const active = tab === id
             return (
               <button
@@ -213,18 +215,15 @@ export const App: React.FC = () => {
                 type="button"
                 data-kubai-trigger
                 onClick={() => setTab(id)}
-                className="w-full px-2.5 py-[7px] rounded-lg flex items-center justify-between text-[13px] font-medium cursor-pointer transition-colors"
+                className="w-full px-2.5 py-[7px] rounded-lg flex items-center gap-2.5 text-[13px] font-medium cursor-pointer transition-colors"
                 style={{
                   background: active ? 'var(--bg-active)' : 'transparent',
                   color: active ? 'var(--fg)' : 'var(--fg-2)',
                   boxShadow: active ? '0 1px 2px rgba(0,0,0,0.05), 0 0 0 0.5px var(--line)' : 'none',
                 }}
               >
-                <span className="inline-flex items-center gap-2.5 min-w-0">
-                  <Icon size={15} strokeWidth={1.8} trigger="parent" className="shrink-0" />
-                  <span className="truncate">{label}</span>
-                </span>
-                <span className="text-[11px] text-[var(--fg-3)] font-normal shrink-0">{kbd}</span>
+                <Icon size={15} strokeWidth={1.8} trigger="parent" className="shrink-0" />
+                <span className="truncate">{label}</span>
               </button>
             )
           })}
@@ -260,212 +259,279 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Clean Borderless Bottom Utility Strip (Quiet-style: NO ugly gray card!) */}
-        <div className="px-3 py-2.5 border-t border-[var(--line)] flex items-center justify-between gap-1 shrink-0">
-          <div className="inline-flex items-center gap-1.5 min-w-0 text-[11px] text-[var(--fg-3)] mono">
-            <span
-              className="w-1.5 h-1.5 rounded-full shrink-0"
-              style={{ background: snapshot ? 'var(--ok)' : 'var(--fg-3)' }}
-            />
-            <span className="truncate">rev #{snapshot?.revision ?? 0}</span>
+        {/* Pure Icon-Only Footer: Light / Dark / System + Settings */}
+        <div className="px-3 py-2.5 border-t border-[var(--line)] flex items-center justify-between gap-2 shrink-0">
+          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--line)]">
+            {(
+              [
+                ['light', t(lang, 'themeLight'), SunIcon],
+                ['dark', t(lang, 'themeDark'), MoonIcon],
+                ['system', t(lang, 'themeSystem'), SunMoonIcon],
+              ] as const
+            ).map(([mode, title, Icon]) => {
+              const active = prefs.theme === mode
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  title={title}
+                  aria-label={title}
+                  onClick={() => updatePrefs({ ...prefs, theme: mode })}
+                  className="w-6 h-6 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors"
+                  style={{
+                    background: active ? 'var(--bg-active)' : 'transparent',
+                    color: active ? 'var(--fg)' : 'var(--fg-3)',
+                    boxShadow: active ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                  }}
+                >
+                  <Icon size={13} strokeWidth={1.8} />
+                </button>
+              )
+            })}
           </div>
 
-          <div className="flex items-center gap-0.5 shrink-0">
-            {/* Instant Font Switcher (System / Geist) */}
-            <button
-              type="button"
-              title={`Font: ${prefs.font === 'geist' ? 'Geist' : 'System'}`}
-              onClick={() => updatePrefs({ ...prefs, font: prefs.font === 'geist' ? 'system' : 'geist' })}
-              className="h-6 px-1.5 rounded text-[10.5px] font-medium mono text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] whitespace-nowrap cursor-pointer"
-            >
-              {prefs.font === 'geist' ? 'Geist' : 'Sys'}
-            </button>
-
-            {/* Instant Language Toggle (EN / 中) */}
-            <button
-              type="button"
-              title="Switch Language"
-              onClick={() => updatePrefs({ ...prefs, language: prefs.language === 'en' ? 'zh' : 'en' })}
-              className="h-6 px-1.5 rounded text-[10.5px] font-medium text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] whitespace-nowrap cursor-pointer"
-            >
-              {prefs.language === 'en' ? 'EN' : '中'}
-            </button>
-
-            {/* Instant Light / Dark Toggle */}
-            <button
-              type="button"
-              title="Toggle Theme"
-              onClick={() => updatePrefs({ ...prefs, theme: effectiveDark ? 'light' : 'dark' })}
-              className="w-6 h-6 rounded inline-flex items-center justify-center text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer"
-            >
-              {effectiveDark ? <SunIcon size={13} strokeWidth={1.8} /> : <MoonIcon size={13} strokeWidth={1.8} />}
-            </button>
-
-            {/* Preferences */}
-            <button
-              type="button"
-              title={t(lang, 'settings')}
-              onClick={() => setSettingsOpen(true)}
-              className="w-6 h-6 rounded inline-flex items-center justify-center text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer"
-            >
-              <SettingsIcon size={13} strokeWidth={1.8} />
-            </button>
-          </div>
+          <button
+            type="button"
+            title={t(lang, 'settings')}
+            aria-label={t(lang, 'settings')}
+            onClick={() => setSettingsOpen(true)}
+            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+          >
+            <SettingsIcon size={14} strokeWidth={1.8} />
+          </button>
         </div>
       </aside>
 
-      {/* Right Pure Canvas — Generous whitespace, NO bottom CLI gray banner */}
-      <main className="min-w-0 h-full overflow-y-auto px-8 py-6">
-        <div className="max-w-[980px] mx-auto">
-          {tab === 'topology' && snapshot && (
-            <div className="space-y-6">
-              {/* Calm Header */}
-              <header className="pb-5 border-b border-[var(--line)] flex flex-wrap items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2.5">
+      {/* Right Main Canvas with Persistent Top Native Drag Strip */}
+      <main className="min-w-0 h-full flex flex-col overflow-hidden">
+        <div className="h-[28px] drag-region shrink-0" />
+        <div className="flex-1 overflow-y-auto px-8 pb-8 pt-1">
+          <div className="max-w-[980px] mx-auto">
+            {tab === 'topology' && snapshot && (
+              <div className="space-y-6">
+                {/* Calm Minimal Header (draggable empty space, buttons no-drag) */}
+                <header className="pb-4 border-b border-[var(--line)] flex flex-wrap items-center justify-between gap-4 drag-region">
+                  <div className="flex items-baseline gap-3 min-w-0">
                     <h1 className="text-[22px] font-semibold tracking-[-0.025em] whitespace-nowrap">
                       {snapshot.scene_name}
                     </h1>
-                    <span className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[11.5px] font-medium text-[var(--fg-2)] bg-[var(--bg-sidebar)] border border-[var(--line)] whitespace-nowrap">
-                      <span
-                        className="w-1.5 h-1.5 rounded-full"
-                        style={{ background: snapshot.tun_enabled ? 'var(--ok)' : 'var(--fg-3)' }}
-                      />
-                      <span>{snapshot.tun_enabled ? t(lang, 'tunActive') : t(lang, 'isolatedMode')}</span>
+                    <span className="text-[12px] text-[var(--fg-3)] mono whitespace-nowrap">
+                      {primaryIface ? `${primaryIface.name} · ${primaryIface.ipv4 || 'local'}` : 'en0'}
                     </span>
                   </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--fg-2)] mono">
-                    <span>{primaryIface ? `${primaryIface.name} · ${primaryIface.ipv4 || 'local'}` : 'en0'}</span>
-                    <span className="text-[var(--fg-3)]">·</span>
-                    <span>TUN {snapshot.tun_address}</span>
-                    <span className="text-[var(--fg-3)]">·</span>
-                    <span>{snapshot.engine_version}</span>
+
+                  <div className="flex items-center gap-2 shrink-0 no-drag">
+                    <button
+                      type="button"
+                      onClick={() => setTab('doctor')}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 border border-[var(--line-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                    >
+                      <RadarIcon size={14} strokeWidth={1.8} />
+                      <span>{t(lang, 'traceBtn')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={benching}
+                      onClick={handleBenchAll}
+                      className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 bg-[var(--fg)] text-[var(--bg-canvas)] hover:opacity-90 cursor-pointer transition-opacity"
+                    >
+                      <RotateCwIcon size={13} strokeWidth={2} />
+                      <span>{benching ? t(lang, 'testing') : t(lang, 'testAllBtn')}</span>
+                    </button>
                   </div>
-                </div>
+                </header>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setTab('doctor')}
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 border border-[var(--line-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
-                  >
-                    <RadarIcon size={14} strokeWidth={1.8} />
-                    <span>{t(lang, 'traceBtn')}</span>
-                    <span className="text-[11px] text-[var(--fg-3)] ml-0.5">⌘K</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={benching}
-                    onClick={handleBenchAll}
-                    className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-[12.5px] font-medium whitespace-nowrap shrink-0 bg-[var(--fg)] text-[var(--bg-canvas)] hover:opacity-90 cursor-pointer transition-opacity"
-                  >
-                    <RotateCwIcon size={13} strokeWidth={2} />
-                    <span>{benching ? t(lang, 'testing') : t(lang, 'testAllBtn')}</span>
-                  </button>
-                </div>
-              </header>
-
-              {/* Frameless Topology */}
-              <TopologyCanvas
-                snapshot={snapshot}
-                lang={lang}
-                onSwitch={handleSwitch}
-                onTraceDomain={jumpToTrace}
-              />
-
-              {/* Clean Borderless Two-Column Section Below */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
-                {/* Left: Exit Nodes */}
-                <div>
-                  <div className="flex items-baseline justify-between mb-2.5">
-                    <h3 className="text-[13.5px] font-semibold tracking-[-0.01em]">{t(lang, 'exitHealth')}</h3>
-                    <span className="text-[11.5px] text-[var(--fg-3)] mono">{t(lang, 'sameWindow')}</span>
+                {/* Architectural Hero Telemetry Strip — Large Display Numerals + Live Mode Switches */}
+                <section className="pb-6 border-b border-[var(--line)] grid grid-cols-2 lg:grid-cols-[1fr_1fr_1.15fr_220px] gap-6 items-end">
+                  {/* PROXY Hero RTT */}
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-3)] mb-2">
+                      PROXY
+                    </div>
+                    <div className="flex items-baseline gap-1.5">
+                      <span
+                        className="display-num text-[38px]"
+                        style={{ color: proxyGrp?.health === 'error' ? 'var(--err)' : 'var(--fg)' }}
+                      >
+                        {proxyGrp && proxyGrp.rtt_ms > 0 ? proxyGrp.rtt_ms : '—'}
+                      </span>
+                      {proxyGrp && proxyGrp.rtt_ms > 0 && (
+                        <span className="text-[13px] text-[var(--fg-3)]">ms</span>
+                      )}
+                    </div>
+                    <div className="text-[12px] text-[var(--fg-2)] truncate mt-1.5">
+                      {proxyGrp?.selected ?? 'DIRECT'}
+                    </div>
                   </div>
-                  <div className="divide-y divide-[var(--line)]">
-                    {snapshot.nodes.map((n) => {
-                      const isProxy = proxyGrp?.selected === n.tag
-                      const isErr = n.health === 'error'
-                      return (
+
+                  {/* AI Hero RTT */}
+                  <div className="min-w-0">
+                    <div
+                      className="text-[10.5px] font-semibold uppercase tracking-[0.08em] mb-2"
+                      style={{ color: 'var(--ai)' }}
+                    >
+                      AI
+                    </div>
+                    <div className="flex items-baseline gap-1.5">
+                      <span
+                        className="display-num text-[38px]"
+                        style={{ color: aiGrp?.health === 'error' ? 'var(--err)' : 'var(--fg)' }}
+                      >
+                        {aiGrp && aiGrp.rtt_ms > 0 ? aiGrp.rtt_ms : '—'}
+                      </span>
+                      {aiGrp && aiGrp.rtt_ms > 0 && (
+                        <span className="text-[13px] text-[var(--fg-3)]">ms</span>
+                      )}
+                    </div>
+                    <div className="text-[12px] text-[var(--fg-2)] truncate mt-1.5">
+                      {aiGrp?.selected ?? '—'}
+                    </div>
+                  </div>
+
+                  {/* Live Downlink Throughput */}
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-3)] mb-2">
+                      {t(lang, 'throughput')}
+                    </div>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="display-num text-[38px]">{downRate.num}</span>
+                      <span className="text-[13px] text-[var(--fg-3)]">{downRate.unit}</span>
+                    </div>
+                    <div className="mono text-[11.5px] text-[var(--fg-3)] mt-1.5 whitespace-nowrap">
+                      ↑ {formatBytesPerSec(snapshot.up_bps)} · {snapshot.active_conns} {t(lang, 'conns')}
+                    </div>
+                  </div>
+
+                  {/* Direct System Proxy & TUN Controls (Zero capsules, crisp hairlines) */}
+                  <div className="border-l border-[var(--line)] pl-5 space-y-3 self-center">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSysProxy(!snapshot.system_proxy)}
+                      className="w-full flex items-center justify-between gap-3 text-left cursor-pointer group"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[12.5px] font-medium group-hover:text-[var(--fg)] whitespace-nowrap">
+                          {t(lang, 'systemProxy')}
+                        </div>
+                        <div className="mono text-[10.5px] text-[var(--fg-3)]">
+                          :{snapshot.mixed_port || 17890}
+                        </div>
+                      </div>
+                      <InlineSwitch active={snapshot.system_proxy} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTUN(!snapshot.tun_enabled)}
+                      className="w-full flex items-center justify-between gap-3 text-left cursor-pointer group"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[12.5px] font-medium group-hover:text-[var(--fg)] whitespace-nowrap">
+                          {t(lang, 'tunMode')}
+                        </div>
+                        <div className="mono text-[10.5px] text-[var(--fg-3)]">
+                          {snapshot.tun_enabled ? snapshot.tun_address.split('/')[0] : t(lang, 'off')}
+                        </div>
+                      </div>
+                      <InlineSwitch active={snapshot.tun_enabled} />
+                    </button>
+                  </div>
+                </section>
+
+                {/* Frameless Topology */}
+                <TopologyCanvas
+                  snapshot={snapshot}
+                  lang={lang}
+                  onSwitch={handleSwitch}
+                  onTraceDomain={jumpToTrace}
+                />
+
+                {/* Clean Borderless Two-Column Section Below */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
+                  {/* Left: Exit Nodes */}
+                  <div>
+                    <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] mb-2.5">{t(lang, 'exitHealth')}</h3>
+                    <div className="divide-y divide-[var(--line)]">
+                      {snapshot.nodes.map((n) => {
+                        const isProxy = proxyGrp?.selected === n.tag
+                        const isErr = n.health === 'error'
+                        return (
+                          <button
+                            key={n.tag}
+                            type="button"
+                            onClick={() => handleSwitch('PROXY', n.tag)}
+                            className="w-full py-2.5 px-1.5 -mx-1.5 rounded-md flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="mono text-[11px] font-semibold w-6 text-[var(--fg-3)] shrink-0">
+                                {n.region}
+                              </span>
+                              <span className="text-[13px] font-medium truncate">{n.tag}</span>
+                              <span className="mono text-[11px] text-[var(--fg-3)] shrink-0">{n.type}</span>
+                              {isProxy && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)] shrink-0" />
+                              )}
+                            </div>
+                            <span
+                              className="mono text-[13.5px] font-semibold whitespace-nowrap shrink-0"
+                              style={{ color: isErr ? 'var(--err)' : 'var(--fg)' }}
+                            >
+                              {isErr ? t(lang, 'timeout') : `${n.rtt_ms} ms`}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Right: Recent Flows */}
+                  <div>
+                    <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] mb-2.5">{t(lang, 'recentFlows')}</h3>
+                    <div className="divide-y divide-[var(--line)]">
+                      {snapshot.recent_flows.slice(0, 5).map((f) => (
                         <button
-                          key={n.tag}
+                          key={f.id}
                           type="button"
-                          onClick={() => handleSwitch('PROXY', n.tag)}
+                          onClick={() => jumpToTrace(f.host)}
                           className="w-full py-2.5 px-1.5 -mx-1.5 rounded-md flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="mono text-[11px] font-semibold w-6 text-[var(--fg-3)] shrink-0">
-                              {n.region}
+                            <span
+                              className="mono text-[10.5px] font-semibold w-12 shrink-0"
+                              style={{
+                                color:
+                                  f.group === 'AI'
+                                    ? 'var(--ai)'
+                                    : f.group === 'DIRECT'
+                                      ? 'var(--teal)'
+                                      : 'var(--fg)',
+                              }}
+                            >
+                              {f.group}
                             </span>
-                            <span className="text-[13px] font-medium truncate">{n.tag}</span>
-                            <span className="mono text-[11px] text-[var(--fg-3)] shrink-0">{n.type}</span>
-                            {isProxy && (
-                              <span className="mono text-[10px] font-semibold text-[var(--ok)] shrink-0">
-                                PROXY
-                              </span>
-                            )}
+                            <span className="text-[13px] truncate">{f.host}</span>
                           </div>
-                          <span
-                            className="mono text-[13.5px] font-semibold whitespace-nowrap shrink-0"
-                            style={{ color: isErr ? 'var(--err)' : 'var(--fg)' }}
-                          >
-                            {isErr ? t(lang, 'timeout') : `${n.rtt_ms} ms`}
+                          <span className="mono text-[12px] text-[var(--fg-2)] whitespace-nowrap shrink-0">
+                            {f.latency_ms} ms
                           </span>
                         </button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                {/* Right: Recent Flows */}
-                <div>
-                  <div className="flex items-baseline justify-between mb-2.5">
-                    <h3 className="text-[13.5px] font-semibold tracking-[-0.01em]">{t(lang, 'recentFlows')}</h3>
-                    <span className="text-[11.5px] text-[var(--fg-3)]">{t(lang, 'liveStream')}</span>
-                  </div>
-                  <div className="divide-y divide-[var(--line)]">
-                    {snapshot.recent_flows.slice(0, 5).map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => jumpToTrace(f.host)}
-                        className="w-full py-2.5 px-1.5 -mx-1.5 rounded-md flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            className="mono text-[10.5px] font-semibold w-12 shrink-0"
-                            style={{
-                              color:
-                                f.group === 'AI'
-                                  ? 'var(--ai)'
-                                  : f.group === 'DIRECT'
-                                    ? 'var(--teal)'
-                                    : 'var(--fg)',
-                            }}
-                          >
-                            {f.group}
-                          </span>
-                          <span className="text-[13px] truncate">{f.host}</span>
-                        </div>
-                        <span className="mono text-[12px] text-[var(--fg-2)] whitespace-nowrap shrink-0">
-                          {f.latency_ms} ms
-                        </span>
-                      </button>
-                    ))}
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {tab === 'traffic' && snapshot && (
-            <TrafficView snapshot={snapshot} lang={lang} onTraceDomain={jumpToTrace} />
-          )}
+            {tab === 'traffic' && snapshot && (
+              <TrafficView snapshot={snapshot} lang={lang} onTraceDomain={jumpToTrace} />
+            )}
 
-          {tab === 'config' && <ConfigView lang={lang} onApplied={refresh} />}
+            {tab === 'config' && <ConfigView lang={lang} onApplied={refresh} />}
 
-          {tab === 'doctor' && (
-            <DoctorView lang={lang} initialDomain={traceTarget} onRefreshSnapshot={refresh} />
-          )}
+            {tab === 'doctor' && (
+              <DoctorView lang={lang} initialDomain={traceTarget} onRefreshSnapshot={refresh} />
+            )}
+          </div>
         </div>
       </main>
 
@@ -473,9 +539,11 @@ export const App: React.FC = () => {
         open={settingsOpen}
         prefs={prefs}
         tunEnabled={snapshot?.tun_enabled ?? false}
+        systemProxyEnabled={snapshot?.system_proxy ?? false}
         onClose={() => setSettingsOpen(false)}
         onUpdatePrefs={updatePrefs}
         onToggleTUN={handleToggleTUN}
+        onToggleSystemProxy={handleToggleSysProxy}
       />
     </div>
   )

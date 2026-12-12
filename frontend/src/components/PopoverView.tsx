@@ -7,10 +7,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  PowerIcon,
-  RadarIcon,
   RotateCwIcon,
-  ShieldCheckIcon,
 } from './Icons'
 
 interface Props {
@@ -20,13 +17,27 @@ interface Props {
   onRefresh: () => Promise<void>
 }
 
-// Completely original Vane Menubar Popover:
-// - Live bidirectional throughput waveform + vector routing horizon (zero Gauge segmented blocks!)
-// - Clean tactile inline policy accordions for 0ms switching
-// - Guaranteed single-line controls, zero card-in-card clutter
+function MiniSwitch({ active }: { active: boolean }) {
+  return (
+    <span
+      className="inline-flex items-center w-8 h-[18px] rounded-full transition-colors shrink-0 p-[2px]"
+      style={{ background: active ? 'var(--ok)' : 'var(--line-strong)' }}
+    >
+      <span
+        className="block w-[14px] h-[14px] rounded-full bg-white shadow-xs transition-transform"
+        style={{ transform: active ? 'translateX(14px)' : 'translateX(0px)' }}
+      />
+    </span>
+  )
+}
+
+// Focused Swiss-editorial Menubar Popover:
+// - One unmistakable visual focal point: oversized active RTT numeral + exit
+// - Tactile 2-column System Proxy & TUN controls (zero pill/capsule clutter)
+// - Whisper-clean collapsed group switchers (expand on demand)
 export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefresh }) => {
   const rootRef = useRef<HTMLDivElement>(null)
-  const [expandedGroup, setExpandedGroup] = useState<string | null>('PROXY')
+  const [expandedGroup, setExpandedGroup] = useState<string | null>(null)
   const [sceneMenuOpen, setSceneMenuOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const lang: Lang = prefs.language
@@ -45,68 +56,66 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
   }, [expandedGroup, sceneMenuOpen, snapshot])
 
   const nodeByTag = useMemo(() => {
-    const m = new Map<string, { rtt: number; region: string; type: string; health: string }>()
+    const m = new Map<string, { rtt: number; region: string; health: string }>()
     for (const n of snapshot?.nodes ?? []) {
-      m.set(n.tag, { rtt: n.rtt_ms, region: n.region, type: n.type, health: n.health })
+      m.set(n.tag, { rtt: n.rtt_ms, region: n.region, health: n.health })
     }
     return m
   }, [snapshot])
 
-  // Continuous smooth quadratic waveform path for the Live Routing Horizon
-  const wavePaths = useMemo(() => {
+  const wavePath = useMemo(() => {
     const pts = snapshot?.traffic_series ?? []
-    if (pts.length < 3) return { down: '', area: '', up: '' }
-    const w = 316
-    const h = 40
-    // Light 3-point moving average so the waveform glides serenely
-    const smooth = (getter: (p: (typeof pts)[number]) => number) =>
-      pts.map((_, i) => {
-        const a = getter(pts[Math.max(0, i - 1)])
-        const b = getter(pts[i])
-        const c = getter(pts[Math.min(pts.length - 1, i + 1)])
-        return (a + b * 2 + c) / 4
-      })
-    const downVals = smooth((p) => p.down_bps)
-    const upVals = smooth((p) => p.up_bps)
-    const maxVal = Math.max(1_000_000, ...downVals, ...upVals)
-
-    const buildCurve = (vals: number[]) => {
-      const coords = vals.map((v, i) => ({
-        x: (i / (vals.length - 1)) * w,
-        y: h - (v / maxVal) * (h - 8) - 2,
-      }))
-      let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`
-      for (let i = 1; i < coords.length - 1; i++) {
-        const xc = ((coords[i].x + coords[i + 1].x) / 2).toFixed(1)
-        const yc = ((coords[i].y + coords[i + 1].y) / 2).toFixed(1)
-        d += ` Q ${coords[i].x.toFixed(1)} ${coords[i].y.toFixed(1)}, ${xc} ${yc}`
-      }
-      const last = coords[coords.length - 1]
-      d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`
-      return d
+    if (pts.length < 3) return { line: '', area: '' }
+    const w = 296
+    const h = 24
+    const vals = pts.map((_, i) => {
+      const a = pts[Math.max(0, i - 1)].down_bps
+      const b = pts[i].down_bps
+      const c = pts[Math.min(pts.length - 1, i + 1)].down_bps
+      return (a + b * 2 + c) / 4
+    })
+    const maxV = Math.max(1_000_000, ...vals)
+    const coords = vals.map((v, i) => ({
+      x: (i / (vals.length - 1)) * w,
+      y: h - (v / maxV) * (h - 5) - 1.5,
+    }))
+    let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`
+    for (let i = 1; i < coords.length - 1; i++) {
+      const xc = ((coords[i].x + coords[i + 1].x) / 2).toFixed(1)
+      const yc = ((coords[i].y + coords[i + 1].y) / 2).toFixed(1)
+      d += ` Q ${coords[i].x.toFixed(1)} ${coords[i].y.toFixed(1)}, ${xc} ${yc}`
     }
-
-    const downLine = buildCurve(downVals)
-    const downArea = `${downLine} L ${w},${h} L 0,${h} Z`
-    const upLine = buildCurve(upVals)
-    return { down: downLine, area: downArea, up: upLine }
+    const last = coords[coords.length - 1]
+    d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`
+    return { line: d, area: `${d} L ${w},${h} L 0,${h} Z` }
   }, [snapshot?.traffic_series])
 
   if (!snapshot) {
     return (
-      <div className="w-[356px] p-5 text-[13px] text-[var(--fg-2)] bg-[var(--bg-canvas)]">
-        Connecting to Vane daemon…
+      <div className="w-[336px] p-5 text-[13px] text-[var(--fg-3)] bg-[var(--bg-canvas)]">
+        Vane…
       </div>
     )
   }
 
-  const proxyGrp = snapshot.groups.find((g) => g.tag === 'PROXY')
-  const aiGrp = snapshot.groups.find((g) => g.tag === 'AI')
+  const proxyGrp = snapshot.groups.find((g) => g.tag === 'PROXY') ?? snapshot.groups[0]
+  const proxyInfo = proxyGrp ? nodeByTag.get(proxyGrp.selected) : undefined
+  const heroErr = proxyGrp?.health === 'error' || (proxyGrp?.rtt_ms ?? 0) <= 0
 
   const handleToggleTUN = async () => {
     setBusy(true)
     try {
       await api.setTUN(!snapshot.tun_enabled)
+      await onRefresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleToggleSysProxy = async () => {
+    setBusy(true)
+    try {
+      await api.setSystemProxy(!snapshot.system_proxy)
       await onRefresh()
     } finally {
       setBusy(false)
@@ -134,28 +143,26 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
     await onRefresh()
   }
 
-  const primaryIface = snapshot.interfaces.find((i) => i.primary) ?? snapshot.interfaces[0]
-
   return (
     <div
       ref={rootRef}
-      className="w-[356px] bg-[var(--bg-canvas)] text-[var(--fg)] select-none overflow-hidden"
+      className="w-[336px] bg-[var(--bg-canvas)] text-[var(--fg)] select-none overflow-hidden"
     >
-      {/* Top Compact Bar: Brand + Scene Picker + Circular Power Toggle */}
-      <div className="px-4 pt-3.5 pb-3 flex items-center justify-between gap-2 border-b border-[var(--line)]">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <img src="/appicon.svg" alt="Vane" className="w-6 h-6 rounded-[6px] shrink-0" />
+      {/* Top Quiet Header: Brand + Scene Switcher + Minimal Icon Actions */}
+      <div className="px-4 h-11 flex items-center justify-between gap-2 border-b border-[var(--line)]">
+        <div className="flex items-center gap-2 min-w-0">
+          <img src="/appicon.svg" alt="Vane" className="w-5 h-5 rounded-[5px] shrink-0" />
           <div className="relative">
             <button
               type="button"
               onClick={() => setSceneMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-[var(--bg-hover)] text-[13px] font-semibold whitespace-nowrap cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-[var(--bg-hover)] text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
             >
               <span>{snapshot.scene_name}</span>
-              <ChevronDownIcon size={13} strokeWidth={2} className="text-[var(--fg-3)]" />
+              <ChevronDownIcon size={12} strokeWidth={2} className="text-[var(--fg-3)]" />
             </button>
             {sceneMenuOpen && (
-              <div className="absolute left-0 top-full mt-1 w-44 py-1 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-canvas)] shadow-lg z-30">
+              <div className="absolute left-0 top-full mt-1 w-40 py-1 rounded-lg border border-[var(--line-strong)] bg-[var(--bg-canvas)] shadow-lg z-30">
                 {scenes.map((s) => (
                   <button
                     key={s.id}
@@ -174,66 +181,124 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
           </div>
         </div>
 
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            disabled={busy}
+            title={t(lang, 'popBenchmark')}
+            onClick={handleBench}
+            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+          >
+            <RotateCwIcon size={13.5} strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            title={t(lang, 'popConsole')}
+            onClick={() => api.openMainWindow('topology')}
+            className="w-7 h-7 rounded-md inline-flex items-center justify-center text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+          >
+            <ArrowUpRightIcon size={14} strokeWidth={1.8} />
+          </button>
+        </div>
+      </div>
+
+      {/* Hero Focal Block: Oversized Editorial Latency Numeral + Active Exit */}
+      <div className="px-5 pt-4 pb-3.5 border-b border-[var(--line)]">
+        <div className="flex items-center justify-between text-[10.5px] uppercase tracking-[0.08em] text-[var(--fg-3)] mb-2">
+          <span>{proxyGrp?.tag ?? 'PROXY'}</span>
+          <span className="mono normal-case tracking-normal text-[11px]">
+            ↓ {formatBytesPerSec(snapshot.down_bps)}
+          </span>
+        </div>
+
+        <div className="flex items-end justify-between gap-3">
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <span
+              className="display-num text-[46px]"
+              style={{ color: heroErr ? 'var(--err)' : 'var(--fg)' }}
+            >
+              {heroErr ? '—' : proxyGrp?.rtt_ms}
+            </span>
+            {!heroErr && (
+              <span className="text-[14px] text-[var(--fg-3)] font-normal tracking-normal">ms</span>
+            )}
+          </div>
+
+          <div className="text-right min-w-0 pb-1">
+            <div className="flex items-center justify-end gap-1.5">
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ background: heroErr ? 'var(--err)' : 'var(--ok)' }}
+              />
+              <span className="text-[13.5px] font-medium truncate max-w-[160px]">
+                {proxyGrp?.selected ?? 'DIRECT'}
+              </span>
+            </div>
+            {proxyInfo && (
+              <div className="mono text-[11px] text-[var(--fg-3)] mt-0.5">{proxyInfo.region}</div>
+            )}
+          </div>
+        </div>
+
+        {/* Pure Whisper-Thin Throughput Pulse (Zero overlaid text) */}
+        <svg viewBox="0 0 296 24" className="w-full h-[24px] block mt-3">
+          <defs>
+            <linearGradient id="pop-hero-wave" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--ok)" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="var(--ok)" stopOpacity="0.0" />
+            </linearGradient>
+          </defs>
+          {wavePath.area && <path d={wavePath.area} fill="url(#pop-hero-wave)" />}
+          {wavePath.line && (
+            <path
+              d={wavePath.line}
+              fill="none"
+              stroke="var(--ok)"
+              strokeWidth="1.35"
+              strokeLinecap="round"
+              opacity="0.75"
+            />
+          )}
+        </svg>
+      </div>
+
+      {/* Hardware-Inspired 2-Column Mode Switches: System Proxy | TUN */}
+      <div className="grid grid-cols-2 divide-x divide-[var(--line)] border-b border-[var(--line)]">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={handleToggleSysProxy}
+          className="px-4 py-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12.5px] font-medium whitespace-nowrap">{t(lang, 'systemProxy')}</span>
+            <MiniSwitch active={snapshot.system_proxy} />
+          </div>
+          <div className="mono text-[11px] text-[var(--fg-3)] mt-1">
+            :{snapshot.mixed_port || 17890}
+          </div>
+        </button>
+
         <button
           type="button"
           disabled={busy}
           onClick={handleToggleTUN}
-          title={snapshot.tun_enabled ? t(lang, 'tunActive') : t(lang, 'tunOff')}
-          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11.5px] font-medium whitespace-nowrap shrink-0 border transition-colors cursor-pointer"
-          style={{
-            borderColor: snapshot.tun_enabled ? 'var(--ok)' : 'var(--line-strong)',
-            background: snapshot.tun_enabled ? 'var(--ok-soft)' : 'transparent',
-            color: snapshot.tun_enabled ? 'var(--ok)' : 'var(--fg-2)',
-          }}
+          className="px-4 py-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
         >
-          <PowerIcon size={12} strokeWidth={2} />
-          <span>{snapshot.tun_enabled ? 'TUN' : t(lang, 'isolatedMode')}</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12.5px] font-medium whitespace-nowrap">{t(lang, 'tunMode')}</span>
+            <MiniSwitch active={snapshot.tun_enabled} />
+          </div>
+          <div className="mono text-[11px] text-[var(--fg-3)] mt-1">
+            {snapshot.tun_enabled ? snapshot.tun_address.split('/')[0] : t(lang, 'off')}
+          </div>
         </button>
       </div>
 
-      {/* Live Routing Horizon: Vane's Original Compact Visual */}
-      <div className="px-4 py-2.5 border-b border-[var(--line)]">
-        <div className="flex items-center justify-between text-[11px] text-[var(--fg-3)] mono mb-1.5">
-          <span className="truncate">
-            {primaryIface ? `${primaryIface.name} · ${primaryIface.ipv4 || 'local'}` : 'en0'}
-          </span>
-          <span className="whitespace-nowrap shrink-0">
-            ↑ {formatBytesPerSec(snapshot.up_bps)} &nbsp; ↓ {formatBytesPerSec(snapshot.down_bps)}
-          </span>
-        </div>
-
-        <svg viewBox="0 0 316 54" className="w-full h-[54px] block">
-          <defs>
-            <linearGradient id="pop-wave-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--ok)" stopOpacity="0.16" />
-              <stop offset="100%" stopColor="var(--ok)" stopOpacity="0.0" />
-            </linearGradient>
-          </defs>
-          {/* Soft continuous throughput terrain */}
-          <g transform="translate(0, 12)">
-            {wavePaths.area && <path d={wavePaths.area} fill="url(#pop-wave-fill)" />}
-            {wavePaths.down && (
-              <path d={wavePaths.down} fill="none" stroke="var(--ok)" strokeWidth="1.5" strokeLinecap="round" opacity="0.82" />
-            )}
-            {wavePaths.up && (
-              <path d={wavePaths.up} fill="none" stroke="var(--fg-3)" strokeWidth="1" opacity="0.4" />
-            )}
-          </g>
-          {/* Top crisp summary callouts overlaid cleanly */}
-          <text x="0" y="10" fill="var(--fg-2)" fontSize="10.5" className="mono">
-            PROXY → {proxyGrp?.selected ?? '—'}
-          </text>
-          <text x="316" y="10" textAnchor="end" fill="var(--ai)" fontSize="10.5" className="mono">
-            AI → {aiGrp?.selected ?? '—'}
-          </text>
-        </svg>
-      </div>
-
-      {/* Inline Policy Accordions (Zero Box-in-Box) */}
+      {/* Minimal Collapsible Policy Rows */}
       <div className="divide-y divide-[var(--line)]">
         {snapshot.groups.map((grp) => {
           const isOpen = expandedGroup === grp.tag
-          const selInfo = nodeByTag.get(grp.selected)
           return (
             <div key={grp.tag}>
               <button
@@ -243,36 +308,31 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span
-                    className="text-[10.5px] font-semibold uppercase tracking-[0.06em] w-12 text-left shrink-0 mono"
+                    className="mono text-[10.5px] font-semibold uppercase tracking-[0.06em] w-11 text-left shrink-0"
                     style={{ color: grp.tag === 'AI' ? 'var(--ai)' : 'var(--fg-3)' }}
                   >
                     {grp.tag}
                   </span>
-                  <span className="text-[13px] font-medium truncate">{grp.selected}</span>
-                  {selInfo && (
-                    <span className="text-[11px] text-[var(--fg-3)] mono shrink-0">
-                      {selInfo.region}
-                    </span>
-                  )}
+                  <span className="text-[12.5px] font-medium truncate">{grp.selected}</span>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <span
-                    className="text-[12.5px] font-semibold mono"
-                    style={{ color: grp.health === 'error' ? 'var(--err)' : 'var(--fg)' }}
+                    className="mono text-[12px] font-medium"
+                    style={{ color: grp.health === 'error' ? 'var(--err)' : 'var(--fg-2)' }}
                   >
                     {grp.rtt_ms > 0 ? `${grp.rtt_ms}ms` : '—'}
                   </span>
                   {isOpen ? (
-                    <ChevronDownIcon size={13} strokeWidth={2} className="text-[var(--fg-3)]" />
+                    <ChevronDownIcon size={12} strokeWidth={2} className="text-[var(--fg-3)]" />
                   ) : (
-                    <ChevronRightIcon size={13} strokeWidth={2} className="text-[var(--fg-3)]" />
+                    <ChevronRightIcon size={12} strokeWidth={2} className="text-[var(--fg-3)]" />
                   )}
                 </div>
               </button>
 
               {isOpen && (
-                <div className="bg-[var(--bg-sidebar)] px-2.5 py-1 space-y-0.5 border-t border-[var(--line)]">
+                <div className="bg-[var(--bg-sidebar)] px-2.5 py-1.5 space-y-0.5 border-t border-[var(--line)] max-h-[210px] overflow-y-auto">
                   {grp.outbounds.map((ob) => {
                     const info = nodeByTag.get(ob)
                     const active = grp.selected === ob
@@ -282,34 +342,25 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
                         key={ob}
                         type="button"
                         onClick={() => handleSwitch(grp.tag, ob)}
-                        className="w-full px-2.5 py-1 rounded-md flex items-center justify-between gap-2 text-[12px] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                        className="w-full px-2.5 py-1.5 rounded-md flex items-center justify-between gap-2 text-[12px] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                         style={{
                           background: active ? 'var(--bg-canvas)' : undefined,
-                          fontWeight: active ? 600 : 400,
+                          fontWeight: active ? 500 : 400,
                         }}
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span
                             className="w-1.5 h-1.5 rounded-full shrink-0"
                             style={{
-                              background: active
-                                ? 'var(--ok)'
-                                : isErr
-                                  ? 'var(--err)'
-                                  : 'var(--fg-3)',
-                              opacity: active || isErr ? 1 : 0.45,
+                              background: active ? 'var(--ok)' : isErr ? 'var(--err)' : 'var(--fg-3)',
+                              opacity: active || isErr ? 1 : 0.35,
                             }}
                           />
                           <span className="truncate">{ob}</span>
-                          {info && (
-                            <span className="text-[10.5px] text-[var(--fg-3)] mono shrink-0">
-                              {info.region} · {info.type}
-                            </span>
-                          )}
                         </div>
                         <span
                           className="mono text-[11.5px] shrink-0"
-                          style={{ color: isErr ? 'var(--err)' : 'var(--fg-2)' }}
+                          style={{ color: isErr ? 'var(--err)' : active ? 'var(--fg)' : 'var(--fg-3)' }}
                         >
                           {ob === 'DIRECT'
                             ? 'direct'
@@ -327,50 +378,6 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
             </div>
           )
         })}
-      </div>
-
-      {/* Coexisting Tunnel Quiet Footnote */}
-      <div className="px-4 py-2 border-t border-[var(--line)] flex items-center justify-between text-[11px] text-[var(--fg-3)]">
-        <span className="inline-flex items-center gap-1.5 truncate">
-          <ShieldCheckIcon size={12} strokeWidth={1.8} className="text-[var(--ok)] shrink-0" />
-          <span className="truncate">
-            {snapshot.tunnels.length > 0
-              ? snapshot.tunnels.map((tu) => tu.name).join(' · ')
-              : t(lang, 'popNoTunnels')}
-          </span>
-        </span>
-        <span className="mono whitespace-nowrap shrink-0">rev #{snapshot.revision}</span>
-      </div>
-
-      {/* Crisp Single-Line Bottom Action Bar */}
-      <div className="px-3 py-2 border-t border-[var(--line)] bg-[var(--bg-sidebar)] flex items-center justify-between gap-1.5">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={handleBench}
-          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12px] font-medium text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-        >
-          <RotateCwIcon size={13} strokeWidth={1.8} />
-          <span>{t(lang, 'popBenchmark')}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => api.openMainWindow('doctor')}
-          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12px] font-medium text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-        >
-          <RadarIcon size={13} strokeWidth={1.8} />
-          <span>{t(lang, 'popDoctor')}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => api.openMainWindow('topology')}
-          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[12px] font-medium text-[var(--fg)] bg-[var(--bg-canvas)] border border-[var(--line-strong)] hover:bg-[var(--bg-hover)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-        >
-          <span>{t(lang, 'popConsole')}</span>
-          <ArrowUpRightIcon size={13} strokeWidth={1.8} />
-        </button>
       </div>
     </div>
   )

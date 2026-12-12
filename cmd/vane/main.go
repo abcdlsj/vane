@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/abcdlsj/vane/internal/config"
 	"github.com/abcdlsj/vane/internal/ipc"
 	"github.com/abcdlsj/vane/internal/model"
 	"github.com/spf13/cobra"
@@ -335,6 +337,85 @@ func main() {
 		},
 	}
 	cfgCmd.AddCommand(cfgRollback)
+
+	var (
+		importOut       string
+		importPreferred string
+		importApply     bool
+		importKeepPorts bool
+	)
+	cfgImportClash := &cobra.Command{
+		Use:   "import-clash <clash-config.yaml>",
+		Short: "Convert a Clash/Mihomo YAML config into Vane's declarative schema",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			b, err := os.ReadFile(args[0])
+			if err != nil {
+				return err
+			}
+			imported, err := config.ImportClashYAML(string(b), config.ImportClashOptions{
+				SafeCoexist:    !importKeepPorts,
+				PreferredProxy: importPreferred,
+			})
+			if err != nil {
+				return err
+			}
+			val := config.Compile(imported, "home", "")
+			if !val.Valid {
+				return fmt.Errorf("imported config failed invariant checks: %v", val.Errors)
+			}
+			raw, err := config.MarshalYAML(imported)
+			if err != nil {
+				return err
+			}
+
+			if importApply {
+				var res model.ApplyResult
+				if err := client().Post(cmd.Context(), "/v1/config/apply", model.ApplyRequest{
+					YAML:    raw,
+					Comment: "Import from Clash config",
+				}, &res); err != nil {
+					return err
+				}
+				if asJSON {
+					return printJSON(res)
+				}
+				fmt.Printf("Imported & applied %d nodes, %d groups (rev #%d)\n", len(imported.Nodes), len(imported.Groups), res.Revision)
+				return nil
+			}
+
+			if importOut != "" {
+				if err := os.MkdirAll(filepath.Dir(importOut), 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(importOut, []byte(raw), 0o600); err != nil {
+					return err
+				}
+				if asJSON {
+					return printJSON(map[string]any{
+						"output": importOut,
+						"nodes":  len(imported.Nodes),
+						"groups": len(imported.Groups),
+						"valid":  val.Valid,
+					})
+				}
+				fmt.Printf("Wrote Vane config (%d nodes, %d groups) to %s\n", len(imported.Nodes), len(imported.Groups), importOut)
+				return nil
+			}
+
+			if asJSON {
+				return printJSON(imported)
+			}
+			fmt.Print(raw)
+			return nil
+		},
+	}
+	cfgImportClash.Flags().StringVarP(&importOut, "out", "o", "", "Write converted Vane YAML to file path")
+	cfgImportClash.Flags().StringVar(&importPreferred, "prefer", "", "Preferred default outbound tag for PROXY group")
+	cfgImportClash.Flags().BoolVar(&importApply, "apply", false, "Transactionally apply imported config to running daemon")
+	cfgImportClash.Flags().BoolVar(&importKeepPorts, "keep-ports", false, "Preserve source Clash ports and TUN enable state (default shifts to safe coexistence)")
+	cfgCmd.AddCommand(cfgImportClash)
+
 	root.AddCommand(cfgCmd)
 
 	// ── vane history ──
@@ -408,6 +489,25 @@ func main() {
 				return printJSON(res)
 			}
 			fmt.Printf("TUN=%v (rev #%d, strategy=%s)\n", enabled, res.Revision, res.Strategy)
+			return nil
+		},
+	})
+
+	// ── vane proxy on|off ──
+	root.AddCommand(&cobra.Command{
+		Use:   "proxy <on|off>",
+		Short: "Toggle system proxy mode transactionally",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			enabled := strings.EqualFold(args[0], "on") || args[0] == "true"
+			var res model.ApplyResult
+			if err := client().Post(cmd.Context(), "/v1/sysproxy", map[string]bool{"enabled": enabled}, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				return printJSON(res)
+			}
+			fmt.Printf("SystemProxy=%v (rev #%d, strategy=%s)\n", enabled, res.Revision, res.Strategy)
 			return nil
 		},
 	})

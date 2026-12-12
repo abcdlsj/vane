@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/abcdlsj/vane/internal/model"
@@ -239,25 +241,56 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 		},
 	}
 
-	// Per-domain policies from Base + Scene
-	for dom, srvs := range cfg.Base.DNS.DomainPolicies {
+	// Per-domain policies from Base + Scene (sorted for deterministic compiled output)
+	basePolDomains := make([]string, 0, len(cfg.Base.DNS.DomainPolicies))
+	for dom := range cfg.Base.DNS.DomainPolicies {
+		basePolDomains = append(basePolDomains, dom)
+	}
+	sort.Strings(basePolDomains)
+	for _, dom := range basePolDomains {
+		srvs := cfg.Base.DNS.DomainPolicies[dom]
 		if len(srvs) == 0 {
 			continue
 		}
-		tag := "dns-pol-" + sanitizeTag(dom)
-		if srvs[0] != "system" {
-			dnsServers = append(dnsServers, map[string]any{
-				"tag":    tag,
-				"type":   "udp",
-				"server": srvs[0],
-			})
-			dnsRules = append(dnsRules, map[string]any{
-				"domain_suffix": []string{dom},
-				"server":        tag,
-			})
+		first := strings.TrimSpace(srvs[0])
+		if first == "" || first == "system" {
+			continue
 		}
+		if strings.HasPrefix(first, "https://") {
+			u, err := url.Parse(first)
+			if err == nil && u.Host != "" {
+				tag := "dns-pol-" + sanitizeTag(dom)
+				dnsServers = append(dnsServers, map[string]any{
+					"tag":    tag,
+					"type":   "https",
+					"server": u.Hostname(),
+					"detour": "PROXY",
+				})
+				dnsRules = append(dnsRules, map[string]any{
+					"domain_suffix": []string{dom},
+					"server":        tag,
+				})
+			}
+			continue
+		}
+		tag := "dns-pol-" + sanitizeTag(dom)
+		dnsServers = append(dnsServers, map[string]any{
+			"tag":    tag,
+			"type":   "udp",
+			"server": first,
+		})
+		dnsRules = append(dnsRules, map[string]any{
+			"domain_suffix": []string{dom},
+			"server":        tag,
+		})
 	}
-	for dom, srv := range scene.DNSOverrides {
+	sceneDomains := make([]string, 0, len(scene.DNSOverrides))
+	for dom := range scene.DNSOverrides {
+		sceneDomains = append(sceneDomains, dom)
+	}
+	sort.Strings(sceneDomains)
+	for _, dom := range sceneDomains {
+		srv := scene.DNSOverrides[dom]
 		tag := "dns-scene-" + sanitizeTag(dom)
 		dnsServers = append(dnsServers, map[string]any{
 			"tag":    tag,
@@ -424,16 +457,20 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 func compileNode(n model.NodeConfig) map[string]any {
 	switch n.Type {
 	case "hysteria2":
+		tlsCfg := map[string]any{
+			"enabled":     true,
+			"server_name": fallbackStr(n.SNI, n.Server),
+		}
+		if n.Insecure {
+			tlsCfg["insecure"] = true
+		}
 		ob := map[string]any{
 			"type":        "hysteria2",
 			"tag":         n.Tag,
 			"server":      n.Server,
 			"server_port": n.ServerPort,
 			"password":    n.Password,
-			"tls": map[string]any{
-				"enabled":     true,
-				"server_name": fallbackStr(n.SNI, n.Server),
-			},
+			"tls":         tlsCfg,
 		}
 		if n.UpMbps > 0 {
 			ob["up_mbps"] = n.UpMbps
@@ -446,16 +483,20 @@ func compileNode(n model.NodeConfig) map[string]any {
 		}
 		return ob
 	case "trojan":
+		tlsCfg := map[string]any{
+			"enabled":     true,
+			"server_name": fallbackStr(n.SNI, n.Server),
+		}
+		if n.Insecure {
+			tlsCfg["insecure"] = true
+		}
 		return map[string]any{
 			"type":        "trojan",
 			"tag":         n.Tag,
 			"server":      n.Server,
 			"server_port": n.ServerPort,
 			"password":    n.Password,
-			"tls": map[string]any{
-				"enabled":     true,
-				"server_name": fallbackStr(n.SNI, n.Server),
-			},
+			"tls":         tlsCfg,
 		}
 	default: // vless (+ optional Reality + Vision)
 		tlsCfg := map[string]any{

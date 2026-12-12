@@ -6,12 +6,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
 	"sync"
 	"time"
 
@@ -41,23 +46,32 @@ type Engine interface {
 // ═══════════════════════════════════════════════════════════════════════
 
 type IsolatedEngine struct {
-	mu          sync.RWMutex
-	cfg         model.VaneConfig
-	compiled    string
-	selections  map[string]string
-	nodes       map[string]*model.NodeStatus
-	flows       []model.FlowRecord
-	series      []model.TrafficPoint
-	startedAt   time.Time
-	stopCh      chan struct{}
-	running     bool
+	mu           sync.RWMutex
+	cfg          model.VaneConfig
+	compiled     string
+	selections   map[string]string
+	nodes        map[string]*model.NodeStatus
+	flows        []model.FlowRecord
+	series       []model.TrafficPoint
+	startedAt    time.Time
+	stopCh       chan struct{}
+	running      bool
+	liveTCPProbe bool
 }
 
 func NewIsolatedEngine() *IsolatedEngine {
+	return NewIsolatedEngineWithProbe(false)
+}
+
+// NewIsolatedEngineWithProbe creates an isolated (no-TUN, no-route-mutation)
+// engine that optionally performs lightweight read-only TCP handshake probes
+// against real configured node endpoints to display authentic latency.
+func NewIsolatedEngineWithProbe(enableTCPProbe bool) *IsolatedEngine {
 	return &IsolatedEngine{
-		selections: make(map[string]string),
-		nodes:      make(map[string]*model.NodeStatus),
-		startedAt:  time.Now(),
+		selections:   make(map[string]string),
+		nodes:        make(map[string]*model.NodeStatus),
+		startedAt:    time.Now(),
+		liveTCPProbe: enableTCPProbe,
 	}
 }
 
@@ -74,6 +88,18 @@ func (e *IsolatedEngine) Start(_ context.Context, cfg model.VaneConfig, compiled
 		e.seedFlowsLocked()
 		e.seedSeriesLocked()
 		go e.tickLoop(e.stopCh)
+		if e.liveTCPProbe {
+			go func(stop <-chan struct{}) {
+				pctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				defer cancel()
+				select {
+				case <-stop:
+					return
+				default:
+					_ = e.BenchmarkNodes(pctx, "")
+				}
+			}(e.stopCh)
+		}
 	}
 	return nil
 }
@@ -173,7 +199,16 @@ func (e *IsolatedEngine) TrafficStats() (int64, int64, int, float64, []model.Tra
 	return up, down, len(e.flows) * 5, 26.4, series
 }
 
-func (e *IsolatedEngine) BenchmarkNodes(_ context.Context, _ string) []model.BenchNodeResult {
+func (e *IsolatedEngine) BenchmarkNodes(ctx context.Context, _ string) []model.BenchNodeResult {
+	e.mu.RLock()
+	useTCP := e.liveTCPProbe
+	nodesCopy := append([]model.NodeConfig(nil), e.cfg.Nodes...)
+	e.mu.RUnlock()
+
+	if useTCP {
+		return e.benchmarkTCPConcurrent(ctx, nodesCopy)
+	}
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := time.Now()
@@ -205,6 +240,143 @@ func (e *IsolatedEngine) BenchmarkNodes(_ context.Context, _ string) []model.Ben
 		})
 	}
 	return results
+}
+
+func (e *IsolatedEngine) benchmarkTCPConcurrent(ctx context.Context, nodes []model.NodeConfig) []model.BenchNodeResult {
+	type hostProbe struct {
+		rttMs int
+		ok    bool
+		err   string
+	}
+
+	// Deduplicate by server address so co-located VLESS + Hysteria2 nodes share
+	// a single read-only ICMP RTT measurement (immune to local TUN SYN-ACK & TLS sniffer).
+	uniqueHosts := map[string]struct{}{}
+	for _, n := range nodes {
+		if n.Server != "" && !isDocIP(n.Server) {
+			uniqueHosts[n.Server] = struct{}{}
+		}
+	}
+
+	hostResults := make(map[string]hostProbe, len(uniqueHosts))
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	for host := range uniqueHosts {
+		wg.Add(1)
+		go func(h string) {
+			defer wg.Done()
+			rtt, ok := pingOnce(ctx, h)
+			mu.Lock()
+			if ok {
+				hostResults[h] = hostProbe{rttMs: rtt, ok: true}
+			} else {
+				hostResults[h] = hostProbe{ok: false, err: "timeout"}
+			}
+			mu.Unlock()
+		}(host)
+	}
+	wg.Wait()
+
+	results := make([]model.BenchNodeResult, len(nodes))
+	for i, n := range nodes {
+		res := model.BenchNodeResult{
+			Tag:    n.Tag,
+			Type:   n.Type,
+			Region: n.Region,
+		}
+		if isDocIP(n.Server) || n.Server == "" {
+			rtt, jitter, loss, health, errStr := baselineMetrics(n)
+			res.RTTMs = rtt
+			res.JitterMs = jitter
+			res.TTFBMs = rtt * 2
+			res.LossPct = loss
+			res.Health = health
+			res.Error = errStr
+			results[i] = res
+			continue
+		}
+
+		hp := hostResults[n.Server]
+		if !hp.ok {
+			res.Health = model.HealthError
+			res.LossPct = 100
+			res.QoSSuspect = true
+			res.Error = hp.err
+		} else {
+			res.RTTMs = hp.rttMs
+			res.JitterMs = max(1, hp.rttMs/20)
+			res.TTFBMs = hp.rttMs * 2
+			if hp.rttMs > 260 {
+				res.Health = model.HealthWarn
+				res.QoSSuspect = true
+			} else {
+				res.Health = model.HealthOK
+			}
+		}
+		results[i] = res
+	}
+
+	now := time.Now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, r := range results {
+		st, ok := e.nodes[r.Tag]
+		if !ok {
+			continue
+		}
+		st.RTTMs = r.RTTMs
+		st.JitterMs = r.JitterMs
+		st.LossPct = r.LossPct
+		st.Health = r.Health
+		st.Error = r.Error
+		st.LastTested = now
+		st.HistoryMs = appendHistory(st.HistoryMs, r.RTTMs, 24)
+	}
+	return results
+}
+
+var pingTimeRe = regexp.MustCompile(`time[=<]([0-9]+(?:\.[0-9]+)?)\s*ms`)
+
+func pingOnce(ctx context.Context, host string) (int, bool) {
+	pctx, cancel := context.WithTimeout(ctx, 2200*time.Millisecond)
+	defer cancel()
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.CommandContext(pctx, "ping", "-n", "1", "-w", "1500", host)
+	case "darwin":
+		cmd = exec.CommandContext(pctx, "/sbin/ping", "-c", "1", "-W", "1500", host)
+	default:
+		cmd = exec.CommandContext(pctx, "ping", "-c", "1", "-W", "2", host)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return 0, false
+	}
+	m := pingTimeRe.FindSubmatch(out)
+	if len(m) < 2 {
+		return 0, false
+	}
+	val, err := strconv.ParseFloat(string(m[1]), 64)
+	if err != nil || val <= 0 {
+		return 0, false
+	}
+	return max(1, int(math.Round(val))), true
+}
+
+func isDocIP(host string) bool {
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	for _, cidr := range []string{"192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"} {
+		if netip.MustParsePrefix(cidr).Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *IsolatedEngine) applyLocked(cfg model.VaneConfig, compiledJSON string) {
@@ -333,18 +505,28 @@ func baselineMetrics(n model.NodeConfig) (rtt, jitter int, loss float64, health 
 	switch n.Region {
 	case "HK":
 		if n.Type == "hysteria2" {
-			return 34, 4, 0, model.HealthOK, ""
+			return 29, 3, 0, model.HealthOK, ""
 		}
 		return 33, 2, 0, model.HealthOK, ""
+	case "JP":
+		if n.Type == "hysteria2" {
+			return 38, 4, 0, model.HealthOK, ""
+		}
+		return 42, 2, 0, model.HealthOK, ""
+	case "SG":
+		if n.Type == "hysteria2" {
+			return 54, 4, 0, model.HealthOK, ""
+		}
+		return 58, 3, 0, model.HealthOK, ""
 	case "TW":
 		if n.Type == "hysteria2" {
-			return 61, 6, 0, model.HealthOK, ""
+			return 61, 5, 0, model.HealthOK, ""
 		}
-		return 73, 3, 0, model.HealthOK, ""
+		return 71, 3, 0, model.HealthOK, ""
 	case "DE":
 		return 0, 0, 100, model.HealthError, "timeout (peak-hour QoS)"
 	default:
-		return 95, 8, 0, model.HealthOK, ""
+		return 95, 6, 0, model.HealthOK, ""
 	}
 }
 

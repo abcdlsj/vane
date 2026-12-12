@@ -38,8 +38,9 @@ type VaneConfig struct {
 }
 
 type BaseConfig struct {
-	TUN        TUNConfig   `yaml:"tun" json:"tun"`
-	MixedPort  int         `yaml:"mixed_port" json:"mixed_port"`
+	TUN         TUNConfig   `yaml:"tun" json:"tun"`
+	SystemProxy bool        `yaml:"system_proxy" json:"system_proxy"`
+	MixedPort   int         `yaml:"mixed_port" json:"mixed_port"`
 	ClashAPI   string      `yaml:"clash_api" json:"clash_api"`
 	DNS        DNSConfig   `yaml:"dns" json:"dns"`
 	LogLevel   string      `yaml:"log_level" json:"log_level"`
@@ -118,6 +119,7 @@ type NodeConfig struct {
 	DownMbps    int               `yaml:"down_mbps,omitempty" json:"down_mbps,omitempty"`
 	Obfs        string            `yaml:"obfs,omitempty" json:"obfs,omitempty"`
 	ObfsPass    string            `yaml:"obfs_password,omitempty" json:"obfs_password,omitempty"`
+	Insecure    bool              `yaml:"insecure,omitempty" json:"insecure,omitempty"`
 	Meta        map[string]string `yaml:"meta,omitempty" json:"meta,omitempty"`
 }
 
@@ -219,6 +221,8 @@ type TopologySnapshot struct {
 	Mode          EngineMode      `json:"mode"`
 	EngineVersion string          `json:"engine_version"`
 	Revision      int             `json:"revision"`
+	SystemProxy   bool            `json:"system_proxy"`
+	MixedPort     int             `json:"mixed_port"`
 	TUNEnabled    bool            `json:"tun_enabled"`
 	TUNAddress    string          `json:"tun_address"`
 	FakeIPPool    string          `json:"fake_ip_pool"`

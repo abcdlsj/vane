@@ -39,6 +39,8 @@ export const api = {
     request<ApplyResult>('/v1/scene', { method: 'POST', body: JSON.stringify({ scene_id }) }),
   setTUN: (enabled: boolean) =>
     request<ApplyResult>('/v1/tun', { method: 'POST', body: JSON.stringify({ enabled }) }),
+  setSystemProxy: (enabled: boolean) =>
+    request<ApplyResult>('/v1/sysproxy', { method: 'POST', body: JSON.stringify({ enabled }) }),
   trace: (domain: string, live: boolean) =>
     request<TraceResult>('/v1/trace', { method: 'POST', body: JSON.stringify({ domain, live }) }),
   bench: (target = 'https://www.gstatic.com/generate_204') =>
@@ -67,6 +69,8 @@ export const api = {
     request<UIPreferences>('/v1/prefs', { method: 'PUT', body: JSON.stringify(prefs) }),
   openMainWindow: (tab?: string) =>
     fetch(`/api/window/show-main${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`, { method: 'POST' }).catch(() => {}),
+  windowReady: () =>
+    fetch('/api/window/ready', { method: 'POST' }).catch(() => {}),
   reportPopoverHeight: (height: number) =>
     fetch('/api/popover/height', {
       method: 'POST',

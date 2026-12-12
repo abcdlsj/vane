@@ -23,12 +23,14 @@ import (
 
 // Options configures a Vane Daemon instance.
 type Options struct {
-	DataDir      string
-	Endpoint     string
-	Engine       engine.Engine
-	SingBoxBin   string
-	ProbeCheckFn func(ctx context.Context, cfg model.VaneConfig) []model.InvariantCheck
-	OnChange     func(eventKind string)
+	DataDir        string
+	Endpoint       string
+	Engine         engine.Engine
+	SingBoxBin     string
+	Demo           bool
+	EnableTCPProbe bool
+	ProbeCheckFn   func(ctx context.Context, cfg model.VaneConfig) []model.InvariantCheck
+	OnChange       func(eventKind string)
 }
 
 // Daemon owns the routing lifecycle, transactional config updates with
@@ -36,6 +38,7 @@ type Options struct {
 type Daemon struct {
 	mu           sync.RWMutex
 	opts         Options
+	ephemeralDir string
 	configPath   string
 	store        *store.Store
 	eng          engine.Engine
@@ -51,7 +54,15 @@ type Daemon struct {
 }
 
 func New(opts Options) (*Daemon, error) {
-	if opts.DataDir == "" {
+	var ephemeralDir string
+	if opts.Demo {
+		dir, err := os.MkdirTemp("", "vane-demo-*")
+		if err != nil {
+			return nil, err
+		}
+		opts.DataDir = dir
+		ephemeralDir = dir
+	} else if opts.DataDir == "" {
 		dir, err := os.UserConfigDir()
 		if err != nil {
 			return nil, err
@@ -68,32 +79,55 @@ func New(opts Options) (*Daemon, error) {
 	}
 
 	cfgPath := filepath.Join(opts.DataDir, "config.yaml")
-	cfg, rawYAML, err := config.LoadOrInit(cfgPath)
-	if err != nil {
-		_ = st.Close()
-		return nil, err
+	var (
+		cfg     model.VaneConfig
+		rawYAML string
+	)
+	if opts.Demo {
+		cfg = config.DemoConfig()
+		rawYAML, err = config.MarshalYAML(cfg)
+		if err != nil {
+			_ = st.Close()
+			return nil, err
+		}
+		_ = os.WriteFile(cfgPath, []byte(rawYAML), 0o600)
+	} else {
+		cfg, rawYAML, err = config.LoadOrInit(cfgPath)
+		if err != nil {
+			_ = st.Close()
+			return nil, err
+		}
 	}
 
 	eng := opts.Engine
 	if eng == nil {
-		if opts.SingBoxBin != "" {
+		if opts.SingBoxBin != "" && !opts.Demo {
 			eng = engine.NewSingBoxEngine(opts.SingBoxBin, filepath.Join(opts.DataDir, "runtime"))
 		} else {
-			eng = engine.NewIsolatedEngine()
+			eng = engine.NewIsolatedEngineWithProbe(opts.EnableTCPProbe && !opts.Demo)
 		}
 	}
 
 	d := &Daemon{
-		opts:       opts,
-		configPath: cfgPath,
-		store:      st,
-		eng:        eng,
-		cfg:        cfg,
-		rawYAML:    rawYAML,
-		startedAt:  time.Now(),
+		opts:         opts,
+		ephemeralDir: ephemeralDir,
+		configPath:   cfgPath,
+		store:        st,
+		eng:          eng,
+		cfg:          cfg,
+		rawYAML:      rawYAML,
+		startedAt:    time.Now(),
 	}
 
-	ifaces, tunnels := netwatch.Observe(cfg.Base.TUN.ExcludeAddress)
+	var (
+		ifaces  []model.InterfaceInfo
+		tunnels []model.CoexistTunnel
+	)
+	if opts.Demo {
+		ifaces, tunnels = demoNetworkState()
+	} else {
+		ifaces, tunnels = netwatch.Observe(cfg.Base.TUN.ExcludeAddress)
+	}
 	matched := netwatch.MatchScene(cfg.Scenes, ifaces, tunnels)
 	d.activeScene = matched.ID
 
@@ -167,7 +201,11 @@ func (d *Daemon) Stop() error {
 		_ = d.ln.Close()
 	}
 	_ = d.eng.Stop()
-	return d.store.Close()
+	err := d.store.Close()
+	if d.ephemeralDir != "" {
+		_ = os.RemoveAll(d.ephemeralDir)
+	}
+	return err
 }
 
 func (d *Daemon) notify(kind string) {
@@ -194,7 +232,15 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 		}
 	}
 
-	ifaces, tunnels := netwatch.Observe(cfg.Base.TUN.ExcludeAddress)
+	var (
+		ifaces  []model.InterfaceInfo
+		tunnels []model.CoexistTunnel
+	)
+	if d.opts.Demo {
+		ifaces, tunnels = demoNetworkState()
+	} else {
+		ifaces, tunnels = netwatch.Observe(cfg.Base.TUN.ExcludeAddress)
+	}
 	selections := d.eng.GroupSelections()
 	nodes := d.eng.NodeStatuses()
 	nodeMap := map[string]model.NodeStatus{}
@@ -253,6 +299,8 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 		Mode:          d.eng.Mode(),
 		EngineVersion: d.eng.Version(),
 		Revision:      rev,
+		SystemProxy:   cfg.Base.SystemProxy,
+		MixedPort:     cfg.Base.MixedPort,
 		TUNEnabled:    cfg.Base.TUN.Enabled,
 		TUNAddress:    cfg.Base.TUN.Inet4Address,
 		FakeIPPool:    cfg.Base.TUN.FakeIPInet4Pool,
@@ -319,6 +367,28 @@ func (d *Daemon) SetTUN(ctx context.Context, enabled bool) model.ApplyResult {
 	action := "Disable TUN"
 	if enabled {
 		action = "Enable TUN"
+	}
+	return d.ApplyConfig(ctx, model.ApplyRequest{
+		YAML:    raw,
+		SceneID: sceneID,
+		Comment: action,
+	})
+}
+
+func (d *Daemon) SetSystemProxy(ctx context.Context, enabled bool) model.ApplyResult {
+	d.mu.RLock()
+	cfg := d.cfg
+	sceneID := d.activeScene
+	d.mu.RUnlock()
+
+	cfg.Base.SystemProxy = enabled
+	raw, err := config.MarshalYAML(cfg)
+	if err != nil {
+		return model.ApplyResult{Error: err.Error()}
+	}
+	action := "Disable system proxy"
+	if enabled {
+		action = "Enable system proxy"
 	}
 	return d.ApplyConfig(ctx, model.ApplyRequest{
 		YAML:    raw,
@@ -637,6 +707,16 @@ func (d *Daemon) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, d.SetTUN(r.Context(), req.Enabled))
 	})
+	mux.HandleFunc("POST /v1/sysproxy", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, d.SetSystemProxy(r.Context(), req.Enabled))
+	})
 	mux.HandleFunc("POST /v1/trace", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Domain string `json:"domain"`
@@ -738,4 +818,34 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeErr(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+func demoNetworkState() ([]model.InterfaceInfo, []model.CoexistTunnel) {
+	ifaces := []model.InterfaceInfo{
+		{
+			Name:    "en0",
+			Kind:    "wifi",
+			Status:  "up",
+			IPv4:    "192.168.1.42",
+			Primary: true,
+			CIDRs:   []string{"192.168.1.42/24"},
+		},
+	}
+	tunnels := []model.CoexistTunnel{
+		{
+			Name:      "Tailscale",
+			Interface: "utun4",
+			CIDR:      "100.64.0.0/10",
+			Isolated:  true,
+			Status:    model.HealthOK,
+		},
+		{
+			Name:      "Corp SDP",
+			Interface: "utun7",
+			CIDR:      "198.18.0.0/16",
+			Isolated:  true,
+			Status:    model.HealthOK,
+		},
+	}
+	return ifaces, tunnels
 }

@@ -23,11 +23,13 @@ func main() {
 		dataDir    string
 		endpoint   string
 		singBoxBin string
+		demoMode   bool
 		showVer    bool
 	)
 	flag.StringVar(&dataDir, "data-dir", "", "Directory for Vane config, SQLite ledger, and runtime files")
 	flag.StringVar(&endpoint, "socket", ipc.DefaultEndpoint(), "IPC listen endpoint (unix://... or tcp://...)")
 	flag.StringVar(&singBoxBin, "sing-box", "", "Path to sing-box binary (omit to run in safe isolated mode)")
+	flag.BoolVar(&demoMode, "demo", false, "Run with clean synthetic demo data in an ephemeral workspace")
 	flag.BoolVar(&showVer, "version", false, "Print version and exit")
 	flag.Parse()
 
@@ -37,9 +39,11 @@ func main() {
 	}
 
 	d, err := daemon.New(daemon.Options{
-		DataDir:    dataDir,
-		Endpoint:   endpoint,
-		SingBoxBin: singBoxBin,
+		DataDir:        dataDir,
+		Endpoint:       endpoint,
+		SingBoxBin:     singBoxBin,
+		Demo:           demoMode,
+		EnableTCPProbe: !demoMode,
 	})
 	if err != nil {
 		log.Fatalf("init vaned: %v", err)

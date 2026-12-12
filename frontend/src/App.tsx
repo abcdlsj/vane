@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, formatBytesPerSec } from './api'
+import { api, formatBytes, formatBytesPerSec } from './api'
 import { ConfigView } from './components/ConfigView'
 import { DoctorView } from './components/DoctorView'
 import {
@@ -36,6 +36,14 @@ function splitRate(bps: number): { num: string; unit: string } {
   return { num: parts[0] || '0', unit: parts[1] || 'B/s' }
 }
 
+function rttColor(rttMs: number, health?: string): string {
+  if (health === 'error') return 'var(--err)'
+  if (rttMs <= 0) return 'var(--fg-3)'
+  if (rttMs <= 120) return 'var(--ok)'
+  if (rttMs <= 260) return 'var(--warn)'
+  return 'var(--err)'
+}
+
 function InlineSwitch({ active }: { active: boolean }) {
   return (
     <span
@@ -67,6 +75,8 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [benching, setBenching] = useState(false)
   const [traceTarget, setTraceTarget] = useState<string | undefined>(undefined)
+  const [selectedGroupTag, setSelectedGroupTag] = useState<string>('PROXY')
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -156,13 +166,29 @@ export const App: React.FC = () => {
   }
 
   const handleToggleTUN = async (enabled: boolean) => {
-    await api.setTUN(enabled)
-    await refresh()
+    setActionError(null)
+    try {
+      const res = await api.setTUN(enabled)
+      if (!res.applied && res.error) {
+        setActionError(res.error)
+      }
+      await refresh()
+    } catch (e) {
+      setActionError(String(e))
+    }
   }
 
   const handleToggleSysProxy = async (enabled: boolean) => {
-    await api.setSystemProxy(enabled)
-    await refresh()
+    setActionError(null)
+    try {
+      const res = await api.setSystemProxy(enabled)
+      if (!res.applied && res.error) {
+        setActionError(res.error)
+      }
+      await refresh()
+    } catch (e) {
+      setActionError(String(e))
+    }
   }
 
   const jumpToTrace = (domain: string) => {
@@ -178,6 +204,8 @@ export const App: React.FC = () => {
   const primaryIface = snapshot?.interfaces.find((i) => i.primary) ?? snapshot?.interfaces[0]
   const proxyGrp = snapshot?.groups.find((g) => g.tag === 'PROXY')
   const aiGrp = snapshot?.groups.find((g) => g.tag === 'AI')
+  const activeGroup =
+    snapshot?.groups.find((g) => g.tag === selectedGroupTag) ?? proxyGrp ?? snapshot?.groups[0]
   const downRate = splitRate(snapshot?.down_bps ?? 0)
 
   const sceneIcon = (id: string) => {
@@ -264,6 +292,30 @@ export const App: React.FC = () => {
           </div>
         </div>
 
+        {/* Quiet Engine & Live Pulse Anchor */}
+        {snapshot && (
+          <div className="px-4 py-2.5 border-t border-[var(--line)] shrink-0 space-y-1">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1.5 text-[var(--fg-2)] min-w-0">
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{
+                    background: snapshot.mode === 'sing-box' ? 'var(--ok)' : 'var(--fg-3)',
+                  }}
+                />
+                <span className="mono truncate">{snapshot.mode}</span>
+              </span>
+              <span className="mono text-[10.5px] text-[var(--fg-3)] shrink-0">
+                :{snapshot.mixed_port || 17890}
+              </span>
+            </div>
+            <div className="mono text-[10.5px] text-[var(--fg-3)] flex items-center justify-between">
+              <span>↓ {formatBytesPerSec(snapshot.down_bps)}</span>
+              <span>↑ {formatBytesPerSec(snapshot.up_bps)}</span>
+            </div>
+          </div>
+        )}
+
         {/* Pure Icon-Only Footer: Light / Dark / System + Settings */}
         <div className="px-3 py-2.5 border-t border-[var(--line)] flex items-center justify-between gap-2 shrink-0">
           <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--line)]">
@@ -345,6 +397,19 @@ export const App: React.FC = () => {
                     </button>
                   </div>
                 </header>
+
+                {actionError && (
+                  <div className="px-3.5 py-2 rounded-lg text-[12px] border border-[var(--err)] bg-[var(--err-soft)] text-[var(--err)] flex items-center justify-between gap-3">
+                    <span className="truncate">{actionError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setActionError(null)}
+                      className="text-[11px] font-medium underline shrink-0 cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
 
                 {/* Architectural Hero Telemetry Strip — Large Display Numerals + Live Mode Switches */}
                 <section className="pb-6 border-b border-[var(--line)] grid grid-cols-2 lg:grid-cols-[1fr_1fr_1.15fr_220px] gap-6 items-end">
@@ -453,94 +518,129 @@ export const App: React.FC = () => {
 
                 {/* Clean Borderless Two-Column Section Below */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
-                  {/* Left: Exit Nodes */}
+                  {/* Left: Exit Nodes with Group Switcher */}
                   <div>
-                    <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] mb-2.5">{t(lang, 'exitHealth')}</h3>
-                    <div className="divide-y divide-[var(--line)]">
-                      {snapshot.nodes.map((n) => {
-                        const isProxy = proxyGrp?.selected === n.tag
-                        const isAI = aiGrp?.selected === n.tag
-                        const isErr = n.health === 'error'
-                        const proto = n.type === 'hysteria2' ? 'hy2' : n.type
-                        return (
-                          <button
-                            key={n.tag}
-                            type="button"
-                            onClick={() => handleSwitch('PROXY', n.tag)}
-                            className="w-full py-2 px-1.5 -mx-1.5 rounded-md flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="mono text-[10.5px] font-semibold w-5 text-[var(--fg-3)] shrink-0">
-                                {n.region}
-                              </span>
-                              <span
-                                className="text-[12.5px] truncate"
+                    <div className="flex items-center justify-between gap-3 mb-2.5">
+                      <h3 className="text-[13.5px] font-semibold tracking-[-0.01em]">{t(lang, 'exitHealth')}</h3>
+                      {snapshot.groups.length > 1 && (
+                        <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[var(--bg-sidebar)] border border-[var(--line)]">
+                          {snapshot.groups.map((g) => {
+                            const active = activeGroup?.tag === g.tag
+                            return (
+                              <button
+                                key={g.tag}
+                                type="button"
+                                onClick={() => setSelectedGroupTag(g.tag)}
+                                className="h-6 px-2 rounded-md mono text-[10.5px] font-semibold cursor-pointer transition-colors"
                                 style={{
-                                  fontWeight: isProxy || isAI ? 600 : 450,
-                                  color: isErr ? 'var(--fg-3)' : 'var(--fg)',
+                                  background: active ? 'var(--bg-active)' : 'transparent',
+                                  color: active
+                                    ? g.tag === 'AI'
+                                      ? 'var(--ai)'
+                                      : 'var(--fg)'
+                                    : 'var(--fg-3)',
+                                  boxShadow: active ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
                                 }}
                               >
-                                {n.tag}
-                              </span>
-                              <span className="mono text-[10.5px] text-[var(--fg-3)] shrink-0">{proto}</span>
-                              {isProxy && (
-                                <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)] shrink-0" />
-                              )}
-                              {isAI && (
-                                <span className="w-1.5 h-1.5 rounded-full bg-[var(--ai)] shrink-0" />
-                              )}
-                            </div>
-                            <span
-                              className="mono text-[12.5px] font-medium whitespace-nowrap shrink-0"
+                                {g.tag}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                    <div className="divide-y divide-[var(--line)]">
+                      {snapshot.nodes
+                        .filter((n) => !activeGroup || activeGroup.outbounds.includes(n.tag))
+                        .map((n) => {
+                          const targetGroup = activeGroup?.tag ?? 'PROXY'
+                          const isSelectedInActive = activeGroup?.selected === n.tag
+                          const isProxy = proxyGrp?.selected === n.tag
+                          const isAI = aiGrp?.selected === n.tag
+                          const isErr = n.health === 'error'
+                          const proto = n.type === 'hysteria2' ? 'hy2' : n.type === 'shadowsocks' ? 'ss' : n.type
+                          return (
+                            <button
+                              key={n.tag}
+                              type="button"
+                              onClick={() => handleSwitch(targetGroup, n.tag)}
+                              className="w-full py-2 px-2 -mx-2 rounded-md flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                               style={{
-                                color: isErr
-                                  ? 'var(--err)'
-                                  : isProxy || isAI
-                                    ? 'var(--fg)'
-                                    : 'var(--fg-2)',
+                                background: isSelectedInActive ? 'var(--bg-subtle)' : undefined,
                               }}
                             >
-                              {isErr ? t(lang, 'timeout') : `${n.rtt_ms} ms`}
-                            </span>
-                          </button>
-                        )
-                      })}
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="mono text-[10.5px] font-semibold w-5 text-[var(--fg-3)] shrink-0">
+                                  {n.region}
+                                </span>
+                                <span
+                                  className="text-[12.5px] truncate"
+                                  style={{
+                                    fontWeight: isSelectedInActive ? 600 : 450,
+                                    color: isErr ? 'var(--fg-3)' : 'var(--fg)',
+                                  }}
+                                >
+                                  {n.tag}
+                                </span>
+                                <span className="mono text-[10.5px] text-[var(--fg-3)] shrink-0">{proto}</span>
+                                {isProxy && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)] shrink-0" />
+                                )}
+                                {isAI && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--ai)] shrink-0" />
+                                )}
+                              </div>
+                              <span
+                                className="mono text-[12px] font-medium whitespace-nowrap shrink-0"
+                                style={{ color: rttColor(n.rtt_ms, n.health) }}
+                              >
+                                {isErr ? t(lang, 'timeout') : n.rtt_ms > 0 ? `${n.rtt_ms} ms` : '—'}
+                              </span>
+                            </button>
+                          )
+                        })}
                     </div>
                   </div>
 
                   {/* Right: Recent Flows */}
                   <div>
                     <h3 className="text-[13.5px] font-semibold tracking-[-0.01em] mb-2.5">{t(lang, 'recentFlows')}</h3>
-                    <div className="divide-y divide-[var(--line)]">
-                      {snapshot.recent_flows.slice(0, 5).map((f) => (
-                        <button
-                          key={f.id}
-                          type="button"
-                          onClick={() => jumpToTrace(f.host)}
-                          className="w-full py-2.5 px-1.5 -mx-1.5 rounded-md flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className="mono text-[10.5px] font-semibold w-12 shrink-0"
-                              style={{
-                                color:
-                                  f.group === 'AI'
-                                    ? 'var(--ai)'
-                                    : f.group === 'DIRECT'
-                                      ? 'var(--teal)'
-                                      : 'var(--fg)',
-                              }}
-                            >
-                              {f.group}
+                    {snapshot.recent_flows.length === 0 ? (
+                      <div className="py-6 text-[12.5px] text-[var(--fg-3)] mono">—</div>
+                    ) : (
+                      <div className="divide-y divide-[var(--line)]">
+                        {snapshot.recent_flows.slice(0, 5).map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => jumpToTrace(f.host)}
+                            className="w-full py-2.5 px-2 -mx-2 rounded-md flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className="mono text-[10.5px] font-semibold w-12 shrink-0 truncate"
+                                style={{
+                                  color:
+                                    f.group === 'AI'
+                                      ? 'var(--ai)'
+                                      : f.group === 'DIRECT'
+                                        ? 'var(--teal)'
+                                        : 'var(--fg)',
+                                }}
+                              >
+                                {f.group || f.exit}
+                              </span>
+                              <span className="text-[12.5px] truncate">{f.host}</span>
+                            </div>
+                            <span className="mono text-[11.5px] text-[var(--fg-2)] whitespace-nowrap shrink-0">
+                              {f.latency_ms > 0
+                                ? `${f.latency_ms} ms`
+                                : formatBytes(f.upload_bytes + f.download_bytes)}
                             </span>
-                            <span className="text-[13px] truncate">{f.host}</span>
-                          </div>
-                          <span className="mono text-[12px] text-[var(--fg-2)] whitespace-nowrap shrink-0">
-                            {f.latency_ms} ms
-                          </span>
-                        </button>
-                      ))}
-                    </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

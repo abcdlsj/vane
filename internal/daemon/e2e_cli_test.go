@@ -23,6 +23,7 @@ func TestVaneCLIEndToEndIsolated(t *testing.T) {
 	d, err := daemon.New(daemon.Options{
 		DataDir:  dir,
 		Endpoint: sock,
+		Isolated: true,
 	})
 	if err != nil {
 		t.Fatalf("daemon.New: %v", err)

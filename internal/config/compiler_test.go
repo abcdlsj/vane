@@ -2,6 +2,9 @@ package config
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -177,5 +180,60 @@ tun:
 	val := Compile(cfg, "home", "")
 	if !val.Valid {
 		t.Fatalf("imported config failed compilation: %v", val.Errors)
+	}
+}
+
+func TestCompiledJSONPassesRealSingBoxCheck(t *testing.T) {
+	bin, err := exec.LookPath("sing-box")
+	if err != nil {
+		if _, statErr := os.Stat("/opt/homebrew/bin/sing-box"); statErr == nil {
+			bin = "/opt/homebrew/bin/sing-box"
+		} else {
+			t.Skip("sing-box binary not installed")
+		}
+	}
+
+	configs := []struct {
+		name       string
+		tun        bool
+		sysProxy   bool
+		wantFakeIP bool
+	}{
+		{name: "safe-coexist", tun: false, sysProxy: false, wantFakeIP: false},
+		{name: "system-proxy", tun: false, sysProxy: true, wantFakeIP: false},
+		{name: "tun-mode", tun: true, sysProxy: false, wantFakeIP: true},
+	}
+
+	for _, tc := range configs {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Base.TUN.Enabled = tc.tun
+			cfg.Base.SystemProxy = tc.sysProxy
+			res := Compile(cfg, "home", "")
+			if !res.Valid {
+				t.Fatalf("compile failed: %v", res.Errors)
+			}
+			if tc.wantFakeIP && !strings.Contains(res.CompiledJSON, "dns-fakeip") {
+				t.Fatal("expected dns-fakeip when TUN is enabled")
+			}
+			if !tc.wantFakeIP && strings.Contains(res.CompiledJSON, "dns-fakeip") {
+				t.Fatal("did not expect dns-fakeip when TUN is disabled")
+			}
+			if tc.sysProxy && !strings.Contains(res.CompiledJSON, `"set_system_proxy": true`) {
+				t.Fatal("expected set_system_proxy: true when SystemProxy is enabled")
+			}
+			if !strings.Contains(res.CompiledJSON, `"rule_set"`) {
+				t.Fatal("expected route.rule_set definitions in compiled JSON")
+			}
+
+			path := filepath.Join(t.TempDir(), tc.name+".json")
+			if err := os.WriteFile(path, []byte(res.CompiledJSON), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(bin, "check", "-c", path).CombinedOutput()
+			if err != nil {
+				t.Fatalf("sing-box check failed: %v\noutput:\n%s\njson:\n%s", err, string(out), res.CompiledJSON)
+			}
+		})
 	}
 }

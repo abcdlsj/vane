@@ -229,12 +229,13 @@ export const ConfigView: React.FC<Props> = ({ lang, onApplied }) => {
           value={draftYAML}
           onChange={(e) => setDraftYAML(e.target.value)}
           spellCheck={false}
-          className="w-full h-[430px] p-4 rounded-xl mono text-[12px] leading-[1.6] bg-[var(--bg-sidebar)] border border-[var(--line)] text-[var(--fg)] focus:outline-none focus:border-[var(--line-strong)] resize-y"
+          className="w-full h-[460px] p-4 rounded-xl mono text-[12px] leading-[1.65] bg-[var(--bg-sidebar)] border border-[var(--line)] text-[var(--fg)] focus:outline-none focus:border-[var(--line-strong)] resize-none"
+          style={{ tabSize: 2 }}
         />
       )}
 
       {subTab === 'compiled' && (
-        <pre className="w-full h-[430px] p-4 rounded-xl mono text-[11.5px] leading-[1.55] bg-[var(--bg-sidebar)] border border-[var(--line)] text-[var(--fg-2)] overflow-auto">
+        <pre className="w-full h-[460px] p-4 rounded-xl mono text-[11.5px] leading-[1.6] bg-[var(--bg-sidebar)] border border-[var(--line)] text-[var(--fg-2)] overflow-auto">
           {validation?.compiled_json || bundle?.compiled_json || ''}
         </pre>
       )}

@@ -36,17 +36,19 @@ var trayColorIcon []byte
 
 func main() {
 	var (
-		dataDir    string
-		endpoint   string
-		singBoxBin string
-		serveHTTP  string
-		demoMode   bool
+		dataDir      string
+		endpoint     string
+		singBoxBin   string
+		serveHTTP    string
+		demoMode     bool
+		isolatedMode bool
 	)
 	flag.StringVar(&dataDir, "data-dir", "", "Directory for Vane config and SQLite state")
 	flag.StringVar(&endpoint, "socket", ipc.DefaultEndpoint(), "Daemon IPC endpoint")
-	flag.StringVar(&singBoxBin, "sing-box", "", "Optional path to sing-box binary (omit for safe isolated mode)")
+	flag.StringVar(&singBoxBin, "sing-box", "", "Optional path to sing-box binary (auto-detected if omitted)")
 	flag.StringVar(&serveHTTP, "serve-http", "", "Optional loopback HTTP address (e.g. 127.0.0.1:19198) to serve UI headlessly without opening native window")
 	flag.BoolVar(&demoMode, "demo", false, "Run with clean synthetic demo data in an ephemeral workspace (ideal for screenshots)")
+	flag.BoolVar(&isolatedMode, "isolated", false, "Force isolated simulator engine instead of real sing-box")
 	flag.Parse()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -149,6 +151,7 @@ func main() {
 			DataDir:        dataDir,
 			Endpoint:       daemonEndpoint,
 			SingBoxBin:     singBoxBin,
+			Isolated:       isolatedMode,
 			Demo:           demoMode,
 			EnableTCPProbe: !demoMode,
 			OnChange: func(_ string) {

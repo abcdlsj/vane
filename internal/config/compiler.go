@@ -209,37 +209,65 @@ func resolveScene(cfg model.VaneConfig, sceneID string) model.SceneConfig {
 }
 
 func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes []string) map[string]any {
-	// DNS servers
+	hasProxyGroup := false
+	for _, g := range cfg.Groups {
+		if g.Tag == "PROXY" {
+			hasProxyGroup = true
+			break
+		}
+	}
+
+	// Collect all referenced rule_set tags (geosite-* / geoip-*) so we emit
+	// matching remote binary rule_set definitions for sing-box 1.11+.
+	ruleSetTags := map[string]struct{}{}
+	addRuleSet := func(tag string) {
+		ruleSetTags[tag] = struct{}{}
+	}
+
+	// DNS servers (sing-box 1.12+ typed server format)
+	remoteHost, remotePath := parseDoHServer(firstNonEmpty(cfg.Base.DNS.RemoteDoH, "https://1.1.1.1/dns-query"), "1.1.1.1")
+	localHost, localPath := parseDoHServer(firstNonEmpty(cfg.Base.DNS.DomesticDoH, "https://223.5.5.5/dns-query"), "223.5.5.5")
+	plainHost := parsePlainDNS(firstNonEmpty(cfg.Base.DNS.DomesticPlain, "223.5.5.5"), "223.5.5.5")
+
+	remoteServer := map[string]any{
+		"tag":    "dns-remote",
+		"type":   "https",
+		"server": remoteHost,
+	}
+	if remotePath != "" && remotePath != "/dns-query" {
+		remoteServer["path"] = remotePath
+	}
+	if hasProxyGroup {
+		remoteServer["detour"] = "PROXY"
+	}
+
+	localServer := map[string]any{
+		"tag":    "dns-local",
+		"type":   "https",
+		"server": localHost,
+	}
+	if localPath != "" && localPath != "/dns-query" {
+		localServer["path"] = localPath
+	}
+
 	dnsServers := []map[string]any{
-		{
-			"tag":    "dns-remote",
-			"type":   "https",
-			"server": "1.1.1.1",
-			"detour": "PROXY",
-		},
-		{
-			"tag":    "dns-local",
-			"type":   "https",
-			"server": "223.5.5.5",
-		},
+		remoteServer,
+		localServer,
 		{
 			"tag":    "dns-plain",
 			"type":   "udp",
-			"server": "223.5.5.5",
+			"server": plainHost,
 		},
-		{
+	}
+	if cfg.Base.TUN.Enabled {
+		dnsServers = append(dnsServers, map[string]any{
 			"tag":         "dns-fakeip",
 			"type":        "fakeip",
 			"inet4_range": cfg.Base.TUN.FakeIPInet4Pool,
-		},
+		})
 	}
 
-	dnsRules := []map[string]any{
-		{
-			"outbound": "any",
-			"server":   "dns-local",
-		},
-	}
+	dnsRules := []map[string]any{}
 
 	// Per-domain policies from Base + Scene (sorted for deterministic compiled output)
 	basePolDomains := make([]string, 0, len(cfg.Base.DNS.DomainPolicies))
@@ -260,12 +288,15 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 			u, err := url.Parse(first)
 			if err == nil && u.Host != "" {
 				tag := "dns-pol-" + sanitizeTag(dom)
-				dnsServers = append(dnsServers, map[string]any{
+				srv := map[string]any{
 					"tag":    tag,
 					"type":   "https",
 					"server": u.Hostname(),
-					"detour": "PROXY",
-				})
+				}
+				if hasProxyGroup {
+					srv["detour"] = "PROXY"
+				}
+				dnsServers = append(dnsServers, srv)
 				dnsRules = append(dnsRules, map[string]any{
 					"domain_suffix": []string{dom},
 					"server":        tag,
@@ -302,22 +333,75 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 			"server":        tag,
 		})
 	}
-	dnsRules = append(dnsRules,
-		map[string]any{
+
+	// Route domestic domains to domestic DoH (before FakeIP when TUN is enabled).
+	usesGeositeCN := false
+	for _, r := range cfg.Rules {
+		if r.Type == "geosite" && slices.Contains(r.Values, "cn") {
+			usesGeositeCN = true
+			break
+		}
+	}
+	if usesGeositeCN {
+		addRuleSet("geosite-cn")
+		dnsRules = append(dnsRules, map[string]any{
+			"rule_set": []string{"geosite-cn"},
+			"server":   "dns-local",
+		})
+	}
+
+	// When TUN is enabled, honor fake_ip_filter bypass rules BEFORE routing
+	// remaining A/AAAA queries into FakeIP.
+	if cfg.Base.TUN.Enabled {
+		var exactDoms, suffixDoms, regexDoms []string
+		for _, pat := range cfg.Base.DNS.FakeIPFilter {
+			p := strings.TrimSpace(pat)
+			if p == "" {
+				continue
+			}
+			switch {
+			case strings.HasPrefix(p, "*.") && !strings.Contains(p[2:], "*"):
+				suffixDoms = append(suffixDoms, p[2:])
+			case strings.HasPrefix(p, "+.") && !strings.Contains(p[2:], "*"):
+				suffixDoms = append(suffixDoms, p[2:])
+			case strings.Contains(p, "*"):
+				regexDoms = append(regexDoms, wildcardToRegex(p))
+			default:
+				exactDoms = append(exactDoms, p)
+			}
+		}
+		if len(exactDoms) > 0 || len(suffixDoms) > 0 || len(regexDoms) > 0 {
+			bypassRule := map[string]any{"server": "dns-local"}
+			if len(exactDoms) > 0 {
+				bypassRule["domain"] = exactDoms
+			}
+			if len(suffixDoms) > 0 {
+				bypassRule["domain_suffix"] = suffixDoms
+			}
+			if len(regexDoms) > 0 {
+				bypassRule["domain_regex"] = regexDoms
+			}
+			dnsRules = append(dnsRules, bypassRule)
+		}
+		dnsRules = append(dnsRules, map[string]any{
 			"query_type": []string{"A", "AAAA"},
 			"server":     "dns-fakeip",
-		},
-	)
+		})
+	}
 
 	// Inbounds
 	inbounds := []map[string]any{}
 	if cfg.Base.MixedPort > 0 {
-		inbounds = append(inbounds, map[string]any{
+		mixedIn := map[string]any{
 			"type":        "mixed",
 			"tag":         "mixed-in",
 			"listen":      "127.0.0.1",
 			"listen_port": cfg.Base.MixedPort,
-		})
+		}
+		if cfg.Base.SystemProxy {
+			mixedIn["set_system_proxy"] = true
+		}
+		inbounds = append(inbounds, mixedIn)
 	}
 	if cfg.Base.TUN.Enabled {
 		inbounds = append(inbounds, map[string]any{
@@ -396,9 +480,9 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 	}
 	if blockQUIC {
 		routeRules = append(routeRules, map[string]any{
-			"network":  "udp",
-			"port":     443,
-			"action":   "reject",
+			"network": "udp",
+			"port":    443,
+			"action":  "reject",
 		})
 	}
 
@@ -414,19 +498,62 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 		case "ip_cidr":
 			routeRules = append(routeRules, map[string]any{"ip_cidr": r.Values, "outbound": r.Outbound})
 		case "geosite":
-			// Represented as rule_set tags in sing-box 1.11+
 			sets := make([]string, 0, len(r.Values))
 			for _, v := range r.Values {
-				sets = append(sets, "geosite-"+v)
+				tag := "geosite-" + v
+				addRuleSet(tag)
+				sets = append(sets, tag)
 			}
 			routeRules = append(routeRules, map[string]any{"rule_set": sets, "outbound": r.Outbound})
 		case "geoip":
 			sets := make([]string, 0, len(r.Values))
 			for _, v := range r.Values {
-				sets = append(sets, "geoip-"+v)
+				tag := "geoip-" + v
+				addRuleSet(tag)
+				sets = append(sets, tag)
 			}
 			routeRules = append(routeRules, map[string]any{"rule_set": sets, "outbound": r.Outbound})
 		}
+	}
+
+	// Build deterministic route.rule_set entries for all referenced geosite/geoip tags
+	sortedRuleSets := make([]string, 0, len(ruleSetTags))
+	for tag := range ruleSetTags {
+		sortedRuleSets = append(sortedRuleSets, tag)
+	}
+	sort.Strings(sortedRuleSets)
+
+	ruleSetDefs := make([]map[string]any, 0, len(sortedRuleSets))
+	for _, tag := range sortedRuleSets {
+		var rsURL string
+		switch {
+		case strings.HasPrefix(tag, "geosite-"):
+			rsURL = fmt.Sprintf("https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/%s.srs", tag)
+		case strings.HasPrefix(tag, "geoip-"):
+			rsURL = fmt.Sprintf("https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/%s.srs", tag)
+		default:
+			continue
+		}
+		def := map[string]any{
+			"tag":    tag,
+			"type":   "remote",
+			"format": "binary",
+			"url":    rsURL,
+		}
+		if hasProxyGroup {
+			def["download_detour"] = "PROXY"
+		}
+		ruleSetDefs = append(ruleSetDefs, def)
+	}
+
+	routeObj := map[string]any{
+		"auto_detect_interface":   true,
+		"default_domain_resolver": "dns-plain",
+		"rules":                   routeRules,
+		"final":                   finalOutbound,
+	}
+	if len(ruleSetDefs) > 0 {
+		routeObj["rule_set"] = ruleSetDefs
 	}
 
 	return map[string]any{
@@ -441,12 +568,11 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 		},
 		"inbounds":  inbounds,
 		"outbounds": outbounds,
-		"route": map[string]any{
-			"auto_detect_interface": true,
-			"rules":                 routeRules,
-			"final":                 finalOutbound,
-		},
+		"route":     routeObj,
 		"experimental": map[string]any{
+			"cache_file": map[string]any{
+				"enabled": true,
+			},
 			"clash_api": map[string]any{
 				"external_controller": fallbackStr(cfg.Base.ClashAPI, "127.0.0.1:19090"),
 			},
@@ -455,7 +581,7 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 }
 
 func compileNode(n model.NodeConfig) map[string]any {
-	switch n.Type {
+	switch strings.ToLower(strings.TrimSpace(n.Type)) {
 	case "hysteria2":
 		tlsCfg := map[string]any{
 			"enabled":     true,
@@ -490,7 +616,10 @@ func compileNode(n model.NodeConfig) map[string]any {
 		if n.Insecure {
 			tlsCfg["insecure"] = true
 		}
-		return map[string]any{
+		if n.Fingerprint != "" {
+			tlsCfg["utls"] = map[string]any{"enabled": true, "fingerprint": n.Fingerprint}
+		}
+		ob := map[string]any{
 			"type":        "trojan",
 			"tag":         n.Tag,
 			"server":      n.Server,
@@ -498,23 +627,54 @@ func compileNode(n model.NodeConfig) map[string]any {
 			"password":    n.Password,
 			"tls":         tlsCfg,
 		}
-	default: // vless (+ optional Reality + Vision)
-		tlsCfg := map[string]any{
-			"enabled":     true,
-			"server_name": fallbackStr(n.SNI, n.Server),
+		if tr := compileTransport(n); tr != nil {
+			ob["transport"] = tr
 		}
-		if n.Fingerprint != "" {
-			tlsCfg["utls"] = map[string]any{
+		return ob
+	case "shadowsocks", "ss":
+		return map[string]any{
+			"type":        "shadowsocks",
+			"tag":         n.Tag,
+			"server":      n.Server,
+			"server_port": n.ServerPort,
+			"method":      fallbackStr(n.Method, "aes-256-gcm"),
+			"password":    n.Password,
+		}
+	case "vmess":
+		ob := map[string]any{
+			"type":        "vmess",
+			"tag":         n.Tag,
+			"server":      n.Server,
+			"server_port": n.ServerPort,
+			"uuid":        n.UUID,
+			"security":    fallbackStr(n.Security, "auto"),
+			"alter_id":    n.AlterID,
+		}
+		useTLS := n.SNI != "" || n.Fingerprint != ""
+		if n.TLS != nil {
+			useTLS = *n.TLS
+		}
+		if useTLS {
+			tlsCfg := map[string]any{
 				"enabled":     true,
-				"fingerprint": n.Fingerprint,
+				"server_name": fallbackStr(n.SNI, n.Server),
 			}
+			if n.Insecure {
+				tlsCfg["insecure"] = true
+			}
+			if n.Fingerprint != "" {
+				tlsCfg["utls"] = map[string]any{"enabled": true, "fingerprint": n.Fingerprint}
+			}
+			ob["tls"] = tlsCfg
 		}
-		if n.PublicKey != "" {
-			tlsCfg["reality"] = map[string]any{
-				"enabled":    true,
-				"public_key": n.PublicKey,
-				"short_id":   n.ShortID,
-			}
+		if tr := compileTransport(n); tr != nil {
+			ob["transport"] = tr
+		}
+		return ob
+	default: // vless (+ optional Reality + Vision + transport)
+		useTLS := true
+		if n.TLS != nil {
+			useTLS = *n.TLS
 		}
 		ob := map[string]any{
 			"type":        "vless",
@@ -522,13 +682,121 @@ func compileNode(n model.NodeConfig) map[string]any {
 			"server":      n.Server,
 			"server_port": n.ServerPort,
 			"uuid":        n.UUID,
-			"tls":         tlsCfg,
+		}
+		if useTLS {
+			tlsCfg := map[string]any{
+				"enabled":     true,
+				"server_name": fallbackStr(n.SNI, n.Server),
+			}
+			if n.Insecure {
+				tlsCfg["insecure"] = true
+			}
+			if n.Fingerprint != "" {
+				tlsCfg["utls"] = map[string]any{
+					"enabled":     true,
+					"fingerprint": n.Fingerprint,
+				}
+			}
+			if n.PublicKey != "" {
+				tlsCfg["reality"] = map[string]any{
+					"enabled":    true,
+					"public_key": n.PublicKey,
+					"short_id":   n.ShortID,
+				}
+			}
+			ob["tls"] = tlsCfg
 		}
 		if n.Flow != "" {
 			ob["flow"] = n.Flow
 		}
+		if tr := compileTransport(n); tr != nil {
+			ob["transport"] = tr
+		}
 		return ob
 	}
+}
+
+func compileTransport(n model.NodeConfig) map[string]any {
+	switch strings.ToLower(strings.TrimSpace(n.Transport)) {
+	case "ws":
+		tr := map[string]any{"type": "ws"}
+		if n.TransportPath != "" {
+			tr["path"] = n.TransportPath
+		}
+		if n.TransportHost != "" {
+			tr["headers"] = map[string]any{"Host": n.TransportHost}
+		}
+		return tr
+	case "grpc":
+		tr := map[string]any{"type": "grpc"}
+		if n.ServiceName != "" {
+			tr["service_name"] = n.ServiceName
+		}
+		return tr
+	case "http":
+		tr := map[string]any{"type": "http"}
+		if n.TransportPath != "" {
+			tr["path"] = n.TransportPath
+		}
+		if n.TransportHost != "" {
+			tr["host"] = []string{n.TransportHost}
+		}
+		return tr
+	case "httpupgrade":
+		tr := map[string]any{"type": "httpupgrade"}
+		if n.TransportPath != "" {
+			tr["path"] = n.TransportPath
+		}
+		if n.TransportHost != "" {
+			tr["host"] = n.TransportHost
+		}
+		return tr
+	default:
+		return nil
+	}
+}
+
+func firstNonEmpty(list []string, fallback string) string {
+	for _, s := range list {
+		if t := strings.TrimSpace(s); t != "" {
+			return t
+		}
+	}
+	return fallback
+}
+
+func parseDoHServer(raw, fallbackHost string) (host, path string) {
+	if strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") {
+		if u, err := url.Parse(raw); err == nil && u.Hostname() != "" {
+			return u.Hostname(), u.Path
+		}
+	}
+	return fallbackStr(raw, fallbackHost), ""
+}
+
+func parsePlainDNS(raw, fallbackHost string) string {
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "udp://")
+	if idx := strings.LastIndex(s, ":"); idx > 0 && !strings.Contains(s, "]") {
+		s = s[:idx]
+	}
+	return fallbackStr(s, fallbackHost)
+}
+
+func wildcardToRegex(pat string) string {
+	var b strings.Builder
+	b.WriteString("^")
+	for _, r := range pat {
+		switch r {
+		case '*':
+			b.WriteString("[^.]+")
+		case '.':
+			b.WriteString(`\.`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteString("$")
+	return b.String()
 }
 
 func sanitizeTag(s string) string {

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -544,15 +546,25 @@ func appendHistory(h []int, v, limit int) []int {
 // ═══════════════════════════════════════════════════════════════════════
 
 type SingBoxEngine struct {
-	mu         sync.RWMutex
-	binPath    string
-	workDir    string
-	clashAddr  string
-	cmd        *exec.Cmd
-	cfg        model.VaneConfig
-	selections map[string]string
-	nodes      map[string]*model.NodeStatus
-	client     *http.Client
+	mu          sync.RWMutex
+	binPath     string
+	workDir     string
+	clashAddr   string
+	cmd         *exec.Cmd
+	logFile     *os.File
+	procDone    chan error
+	stopCh      chan struct{}
+	cfg         model.VaneConfig
+	selections  map[string]string
+	nodes       map[string]*model.NodeStatus
+	flows       []model.FlowRecord
+	series      []model.TrafficPoint
+	upBps       int64
+	downBps     int64
+	activeConns int
+	memMB       float64
+	client      *http.Client
+	streamCli   *http.Client
 }
 
 func NewSingBoxEngine(binPath, workDir string) *SingBoxEngine {
@@ -562,6 +574,7 @@ func NewSingBoxEngine(binPath, workDir string) *SingBoxEngine {
 		selections: make(map[string]string),
 		nodes:      make(map[string]*model.NodeStatus),
 		client:     &http.Client{Timeout: 4 * time.Second},
+		streamCli:  &http.Client{},
 	}
 }
 
@@ -574,6 +587,29 @@ func (s *SingBoxEngine) Version() string {
 	}
 	line := string(bytes.Split(bytes.TrimSpace(out), []byte("\n"))[0])
 	return line
+}
+
+// ProbeAlive verifies that the supervised sing-box Clash API is responding.
+func (s *SingBoxEngine) ProbeAlive(ctx context.Context) error {
+	s.mu.RLock()
+	addr := s.clashAddr
+	s.mu.RUnlock()
+	if addr == "" {
+		return fmt.Errorf("clash api address not configured")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/version", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("clash api /version returned %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func (s *SingBoxEngine) checkJSON(path string) error {
@@ -605,33 +641,404 @@ func (s *SingBoxEngine) Start(ctx context.Context, cfg model.VaneConfig, compile
 	return s.spawnLocked(ctx, cfg, cfgPath)
 }
 
-func (s *SingBoxEngine) spawnLocked(_ context.Context, cfg model.VaneConfig, cfgPath string) error {
+func (s *SingBoxEngine) stopLocked() {
+	if s.stopCh != nil {
+		close(s.stopCh)
+		s.stopCh = nil
+	}
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Signal(os.Interrupt)
-		done := make(chan struct{})
-		go func(c *exec.Cmd) { _ = c.Wait(); close(done) }(s.cmd)
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
+		done := s.procDone
+		if done != nil {
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				_ = s.cmd.Process.Kill()
+				<-done
+			}
+		} else {
 			_ = s.cmd.Process.Kill()
 		}
+		s.cmd = nil
+		s.procDone = nil
 	}
-	cmd := exec.Command(s.binPath, "run", "-c", cfgPath)
+	if s.logFile != nil {
+		_ = s.logFile.Close()
+		s.logFile = nil
+	}
+}
+
+func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, cfgPath string) error {
+	s.stopLocked()
+
+	logPath := filepath.Join(s.workDir, "sing-box.log")
+	lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("open sing-box log: %w", err)
+	}
+
+	cmd := exec.Command(s.binPath, "run", "-c", cfgPath, "-D", s.workDir)
+	cmd.Dir = s.workDir
+	cmd.Stdout = lf
+	cmd.Stderr = lf
 	if err := cmd.Start(); err != nil {
+		_ = lf.Close()
 		return fmt.Errorf("start sing-box: %w", err)
 	}
-	s.cmd = cmd
-	s.cfg = cfg
-	s.clashAddr = cfg.Base.ClashAPI
-	if s.clashAddr == "" {
-		s.clashAddr = "127.0.0.1:19090"
+
+	procDone := make(chan error, 1)
+	go func(c *exec.Cmd) {
+		procDone <- c.Wait()
+	}(cmd)
+
+	clashAddr := cfg.Base.ClashAPI
+	if clashAddr == "" {
+		clashAddr = "127.0.0.1:19090"
 	}
+
+	// Wait for Clash API readiness or early exit (e.g. port collision / TUN permission error).
+	readyDeadline := time.Now().Add(4 * time.Second)
+	ready := false
+	for time.Now().Before(readyDeadline) {
+		select {
+		case exitErr := <-procDone:
+			_ = lf.Close()
+			tail := readLogTail(logPath, 600)
+			if tail != "" {
+				return fmt.Errorf("sing-box exited immediately (%v): %s", exitErr, tail)
+			}
+			return fmt.Errorf("sing-box exited immediately: %w", exitErr)
+		case <-ctx.Done():
+			_ = cmd.Process.Kill()
+			<-procDone
+			_ = lf.Close()
+			return ctx.Err()
+		default:
+		}
+		pctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		req, _ := http.NewRequestWithContext(pctx, http.MethodGet, "http://"+clashAddr+"/version", nil)
+		resp, err := s.client.Do(req)
+		cancel()
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode < 300 {
+				ready = true
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !ready {
+		_ = cmd.Process.Signal(os.Interrupt)
+		select {
+		case <-procDone:
+		case <-time.After(1 * time.Second):
+			_ = cmd.Process.Kill()
+			<-procDone
+		}
+		_ = lf.Close()
+		tail := readLogTail(logPath, 600)
+		return fmt.Errorf("sing-box clash api at %s did not become ready: %s", clashAddr, tail)
+	}
+
+	s.cmd = cmd
+	s.logFile = lf
+	s.procDone = procDone
+	s.cfg = cfg
+	s.clashAddr = clashAddr
+
 	for _, g := range cfg.Groups {
 		if _, ok := s.selections[g.Tag]; !ok {
-			s.selections[g.Tag] = g.Default
+			if g.Default != "" {
+				s.selections[g.Tag] = g.Default
+			} else if len(g.Outbounds) > 0 {
+				s.selections[g.Tag] = g.Outbounds[0]
+			}
 		}
 	}
+	// Preserve existing measured metrics across reloads while initializing new nodes.
+	newNodes := make(map[string]*model.NodeStatus, len(cfg.Nodes))
+	for _, n := range cfg.Nodes {
+		if prev, ok := s.nodes[n.Tag]; ok {
+			cp := *prev
+			cp.Type = n.Type
+			cp.Region = n.Region
+			cp.Server = n.Server
+			cp.Port = n.ServerPort
+			newNodes[n.Tag] = &cp
+		} else {
+			newNodes[n.Tag] = &model.NodeStatus{
+				Tag:    n.Tag,
+				Type:   n.Type,
+				Region: n.Region,
+				Server: n.Server,
+				Port:   n.ServerPort,
+				Health: model.HealthStandby,
+			}
+		}
+	}
+	s.nodes = newNodes
+	s.syncNodeActiveGroupsLocked()
+
+	stopCh := make(chan struct{})
+	s.stopCh = stopCh
+	go s.trafficStreamLoop(stopCh, clashAddr)
+	go s.connectionsPollLoop(stopCh, clashAddr)
+	go func(stop <-chan struct{}) {
+		select {
+		case <-stop:
+			return
+		case <-time.After(1200 * time.Millisecond):
+			bctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = s.BenchmarkNodes(bctx, "")
+		}
+	}(stopCh)
 	return nil
+}
+
+func (s *SingBoxEngine) syncNodeActiveGroupsLocked() {
+	for _, st := range s.nodes {
+		st.ActiveGroup = ""
+	}
+	for grp, sel := range s.selections {
+		if st, ok := s.nodes[sel]; ok {
+			if st.ActiveGroup == "" {
+				st.ActiveGroup = grp
+			} else {
+				st.ActiveGroup += "," + grp
+			}
+		}
+	}
+}
+
+func (s *SingBoxEngine) trafficStreamLoop(stopCh <-chan struct{}, clashAddr string) {
+	for {
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
+		reqCtx, cancel := context.WithCancel(context.Background())
+		go func() {
+			select {
+			case <-stopCh:
+				cancel()
+			case <-reqCtx.Done():
+			}
+		}()
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://"+clashAddr+"/traffic", nil)
+		if err != nil {
+			cancel()
+			return
+		}
+		resp, err := s.streamCli.Do(req)
+		if err != nil {
+			cancel()
+			select {
+			case <-stopCh:
+				return
+			case <-time.After(1500 * time.Millisecond):
+				continue
+			}
+		}
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			var sample struct {
+				Up   int64 `json:"up"`
+				Down int64 `json:"down"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &sample) == nil {
+				s.mu.Lock()
+				s.upBps = sample.Up
+				s.downBps = sample.Down
+				s.series = append(s.series, model.TrafficPoint{
+					Timestamp: time.Now().Unix(),
+					UpBps:     sample.Up,
+					DownBps:   sample.Down,
+				})
+				if len(s.series) > 60 {
+					s.series = s.series[len(s.series)-60:]
+				}
+				s.mu.Unlock()
+			}
+		}
+		_ = resp.Body.Close()
+		cancel()
+		select {
+		case <-stopCh:
+			return
+		case <-time.After(1 * time.Second):
+		}
+	}
+}
+
+func (s *SingBoxEngine) connectionsPollLoop(stopCh <-chan struct{}, clashAddr string) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	poll := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		s.pollConnections(ctx, clashAddr)
+		s.pollProxies(ctx, clashAddr)
+	}
+	poll()
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-ticker.C:
+			poll()
+		}
+	}
+}
+
+func (s *SingBoxEngine) pollConnections(ctx context.Context, clashAddr string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+clashAddr+"/connections", nil)
+	if err != nil {
+		return
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return
+	}
+	var payload struct {
+		Memory      int64 `json:"memory"`
+		Connections []struct {
+			ID       string `json:"id"`
+			Metadata struct {
+				Network         string `json:"network"`
+				Host            string `json:"host"`
+				DestinationIP   string `json:"destinationIP"`
+				DestinationPort string `json:"destinationPort"`
+				ProcessPath     string `json:"processPath"`
+			} `json:"metadata"`
+			Upload      int64    `json:"upload"`
+			Download    int64    `json:"download"`
+			Start       string   `json:"start"`
+			Chains      []string `json:"chains"`
+			Rule        string   `json:"rule"`
+			RulePayload string   `json:"rulePayload"`
+		} `json:"connections"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return
+	}
+
+	flows := make([]model.FlowRecord, 0, min(len(payload.Connections), 50))
+	for i := len(payload.Connections) - 1; i >= 0 && len(flows) < 50; i-- {
+		c := payload.Connections[i]
+		host := c.Metadata.Host
+		if host == "" {
+			host = c.Metadata.DestinationIP
+		}
+		port, _ := strconv.Atoi(c.Metadata.DestinationPort)
+		proc := ""
+		if c.Metadata.ProcessPath != "" {
+			proc = filepath.Base(c.Metadata.ProcessPath)
+		}
+		exitTag := ""
+		groupTag := ""
+		if len(c.Chains) > 0 {
+			exitTag = c.Chains[0]
+			groupTag = c.Chains[len(c.Chains)-1]
+		}
+		ruleStr := c.Rule
+		if c.RulePayload != "" {
+			ruleStr = fmt.Sprintf("%s(%s)", c.Rule, c.RulePayload)
+		}
+		started, _ := time.Parse(time.RFC3339Nano, c.Start)
+		flows = append(flows, model.FlowRecord{
+			ID:            c.ID,
+			Host:          host,
+			Port:          port,
+			Network:       c.Metadata.Network,
+			Process:       proc,
+			Rule:          ruleStr,
+			Group:         groupTag,
+			Exit:          exitTag,
+			UploadBytes:   c.Upload,
+			DownloadBytes: c.Download,
+			StartedAt:     started,
+		})
+	}
+
+	s.mu.Lock()
+	s.activeConns = len(payload.Connections)
+	if payload.Memory > 0 {
+		s.memMB = math.Round((float64(payload.Memory)/(1024*1024))*10) / 10
+	}
+	s.flows = flows
+	s.mu.Unlock()
+}
+
+func (s *SingBoxEngine) pollProxies(ctx context.Context, clashAddr string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+clashAddr+"/proxies", nil)
+	if err != nil {
+		return
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return
+	}
+	var payload struct {
+		Proxies map[string]struct {
+			Now     string `json:"now"`
+			History []struct {
+				Delay int `json:"delay"`
+			} `json:"history"`
+		} `json:"proxies"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return
+	}
+
+	s.mu.Lock()
+	for _, g := range s.cfg.Groups {
+		if p, ok := payload.Proxies[g.Tag]; ok && p.Now != "" {
+			s.selections[g.Tag] = p.Now
+		}
+	}
+	for tag, st := range s.nodes {
+		if p, ok := payload.Proxies[tag]; ok && len(p.History) > 0 {
+			last := p.History[len(p.History)-1].Delay
+			if last > 0 && st.RTTMs == 0 {
+				st.RTTMs = last
+				st.Health = healthFromRTT(last)
+			}
+		}
+	}
+	s.syncNodeActiveGroupsLocked()
+	s.mu.Unlock()
+}
+
+func healthFromRTT(rtt int) model.HealthState {
+	if rtt <= 0 {
+		return model.HealthError
+	}
+	if rtt > 280 {
+		return model.HealthWarn
+	}
+	return model.HealthOK
+}
+
+func readLogTail(path string, maxBytes int) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	if len(b) > maxBytes {
+		b = b[len(b)-maxBytes:]
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func (s *SingBoxEngine) Reload(ctx context.Context, cfg model.VaneConfig, compiledJSON string) (string, error) {
@@ -644,17 +1051,14 @@ func (s *SingBoxEngine) Reload(ctx context.Context, cfg model.VaneConfig, compil
 func (s *SingBoxEngine) Stop() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cmd != nil && s.cmd.Process != nil {
-		_ = s.cmd.Process.Signal(os.Interrupt)
-		s.cmd = nil
-	}
+	s.stopLocked()
 	return nil
 }
 
 func (s *SingBoxEngine) SwitchGroup(ctx context.Context, groupTag, outboundTag string) error {
-	s.mu.Lock()
+	s.mu.RLock()
 	addr := s.clashAddr
-	s.mu.Unlock()
+	s.mu.RUnlock()
 
 	body, _ := json.Marshal(map[string]string{"name": outboundTag})
 	endpoint := fmt.Sprintf("http://%s/proxies/%s", addr, url.PathEscape(groupTag))
@@ -674,6 +1078,7 @@ func (s *SingBoxEngine) SwitchGroup(ctx context.Context, groupTag, outboundTag s
 	}
 	s.mu.Lock()
 	s.selections[groupTag] = outboundTag
+	s.syncNodeActiveGroupsLocked()
 	s.mu.Unlock()
 	return nil
 }
@@ -694,7 +1099,9 @@ func (s *SingBoxEngine) NodeStatuses() []model.NodeStatus {
 	out := make([]model.NodeStatus, 0, len(s.cfg.Nodes))
 	for _, n := range s.cfg.Nodes {
 		if st, ok := s.nodes[n.Tag]; ok {
-			out = append(out, *st)
+			cp := *st
+			cp.HistoryMs = append([]int(nil), st.HistoryMs...)
+			out = append(out, cp)
 		} else {
 			out = append(out, model.NodeStatus{
 				Tag: n.Tag, Type: n.Type, Region: n.Region,
@@ -705,10 +1112,20 @@ func (s *SingBoxEngine) NodeStatuses() []model.NodeStatus {
 	return out
 }
 
-func (s *SingBoxEngine) RecentFlows() []model.FlowRecord { return nil }
+func (s *SingBoxEngine) RecentFlows() []model.FlowRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]model.FlowRecord, len(s.flows))
+	copy(out, s.flows)
+	return out
+}
 
 func (s *SingBoxEngine) TrafficStats() (int64, int64, int, float64, []model.TrafficPoint) {
-	return 0, 0, 0, 24.0, nil
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	series := make([]model.TrafficPoint, len(s.series))
+	copy(series, s.series)
+	return s.upBps, s.downBps, s.activeConns, s.memMB, series
 }
 
 func (s *SingBoxEngine) BenchmarkNodes(ctx context.Context, target string) []model.BenchNodeResult {
@@ -734,6 +1151,7 @@ func (s *SingBoxEngine) BenchmarkNodes(ctx context.Context, target string) []mod
 			res := model.BenchNodeResult{Tag: node.Tag, Type: node.Type, Region: node.Region}
 			if err != nil {
 				res.Health = model.HealthError
+				res.LossPct = 100
 				res.Error = err.Error()
 				res.QoSSuspect = true
 				results[idx] = res
@@ -747,16 +1165,35 @@ func (s *SingBoxEngine) BenchmarkNodes(ctx context.Context, target string) []mod
 			_ = json.NewDecoder(resp.Body).Decode(&payload)
 			if payload.Delay <= 0 {
 				res.Health = model.HealthError
+				res.LossPct = 100
 				res.Error = payload.Message
 				res.QoSSuspect = true
 			} else {
 				res.RTTMs = payload.Delay
 				res.TTFBMs = payload.Delay
-				res.Health = model.HealthOK
+				res.Health = healthFromRTT(payload.Delay)
+				res.QoSSuspect = payload.Delay > 280
 			}
 			results[idx] = res
 		}(i, n)
 	}
 	wg.Wait()
+
+	now := time.Now()
+	s.mu.Lock()
+	for _, r := range results {
+		st, ok := s.nodes[r.Tag]
+		if !ok {
+			continue
+		}
+		st.RTTMs = r.RTTMs
+		st.JitterMs = r.JitterMs
+		st.LossPct = r.LossPct
+		st.Health = r.Health
+		st.Error = r.Error
+		st.LastTested = now
+		st.HistoryMs = appendHistory(st.HistoryMs, r.RTTMs, 24)
+	}
+	s.mu.Unlock()
 	return results
 }

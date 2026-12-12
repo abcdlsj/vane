@@ -103,24 +103,32 @@ type ProviderConfig struct {
 }
 
 type NodeConfig struct {
-	Tag         string            `yaml:"tag" json:"tag"`
-	Type        string            `yaml:"type" json:"type"` // vless | hysteria2 | trojan | shadowsocks | direct
-	Server      string            `yaml:"server" json:"server"`
-	ServerPort  int               `yaml:"server_port" json:"server_port"`
-	Region      string            `yaml:"region" json:"region"`
-	UUID        string            `yaml:"uuid,omitempty" json:"uuid,omitempty"`
-	Flow        string            `yaml:"flow,omitempty" json:"flow,omitempty"`
-	Password    string            `yaml:"password,omitempty" json:"password,omitempty"`
-	SNI         string            `yaml:"sni,omitempty" json:"sni,omitempty"`
-	Fingerprint string            `yaml:"fingerprint,omitempty" json:"fingerprint,omitempty"`
-	PublicKey   string            `yaml:"public_key,omitempty" json:"public_key,omitempty"`
-	ShortID     string            `yaml:"short_id,omitempty" json:"short_id,omitempty"`
-	UpMbps      int               `yaml:"up_mbps,omitempty" json:"up_mbps,omitempty"`
-	DownMbps    int               `yaml:"down_mbps,omitempty" json:"down_mbps,omitempty"`
-	Obfs        string            `yaml:"obfs,omitempty" json:"obfs,omitempty"`
-	ObfsPass    string            `yaml:"obfs_password,omitempty" json:"obfs_password,omitempty"`
-	Insecure    bool              `yaml:"insecure,omitempty" json:"insecure,omitempty"`
-	Meta        map[string]string `yaml:"meta,omitempty" json:"meta,omitempty"`
+	Tag           string            `yaml:"tag" json:"tag"`
+	Type          string            `yaml:"type" json:"type"` // vless | hysteria2 | trojan | shadowsocks | vmess | direct
+	Server        string            `yaml:"server" json:"server"`
+	ServerPort    int               `yaml:"server_port" json:"server_port"`
+	Region        string            `yaml:"region" json:"region"`
+	UUID          string            `yaml:"uuid,omitempty" json:"uuid,omitempty"`
+	Flow          string            `yaml:"flow,omitempty" json:"flow,omitempty"`
+	Password      string            `yaml:"password,omitempty" json:"password,omitempty"`
+	Method        string            `yaml:"method,omitempty" json:"method,omitempty"`
+	Security      string            `yaml:"security,omitempty" json:"security,omitempty"`
+	AlterID       int               `yaml:"alter_id,omitempty" json:"alter_id,omitempty"`
+	TLS           *bool             `yaml:"tls,omitempty" json:"tls,omitempty"`
+	SNI           string            `yaml:"sni,omitempty" json:"sni,omitempty"`
+	Fingerprint   string            `yaml:"fingerprint,omitempty" json:"fingerprint,omitempty"`
+	PublicKey     string            `yaml:"public_key,omitempty" json:"public_key,omitempty"`
+	ShortID       string            `yaml:"short_id,omitempty" json:"short_id,omitempty"`
+	Transport     string            `yaml:"transport,omitempty" json:"transport,omitempty"` // ws | grpc | http | httpupgrade
+	TransportPath string            `yaml:"transport_path,omitempty" json:"transport_path,omitempty"`
+	TransportHost string            `yaml:"transport_host,omitempty" json:"transport_host,omitempty"`
+	ServiceName   string            `yaml:"service_name,omitempty" json:"service_name,omitempty"`
+	UpMbps        int               `yaml:"up_mbps,omitempty" json:"up_mbps,omitempty"`
+	DownMbps      int               `yaml:"down_mbps,omitempty" json:"down_mbps,omitempty"`
+	Obfs          string            `yaml:"obfs,omitempty" json:"obfs,omitempty"`
+	ObfsPass      string            `yaml:"obfs_password,omitempty" json:"obfs_password,omitempty"`
+	Insecure      bool              `yaml:"insecure,omitempty" json:"insecure,omitempty"`
+	Meta          map[string]string `yaml:"meta,omitempty" json:"meta,omitempty"`
 }
 
 type GroupConfig struct {

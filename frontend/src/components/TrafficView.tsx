@@ -30,18 +30,24 @@ export const TrafficView: React.FC<Props> = ({ snapshot, lang, onTraceDomain }) 
 
   const chart = useMemo(() => {
     const pts = snapshot.traffic_series
-    if (pts.length < 2) return { down: '', area: '', up: '' }
+    if (pts.length < 2) return { down: '', area: '', up: '', peak: 0 }
     const w = 820
     const h = 110
-    const maxV = Math.max(1_000_000, ...pts.map((p) => Math.max(p.down_bps, p.up_bps)))
+    const peak = Math.max(...pts.map((p) => Math.max(p.down_bps, p.up_bps)))
+    const maxV = Math.max(1_000_000, peak)
     const mapPts = (fn: (p: (typeof pts)[number]) => number) =>
       pts.map((p, i) => `${((i / (pts.length - 1)) * w).toFixed(1)},${(h - (fn(p) / maxV) * (h - 14) - 4).toFixed(1)}`)
     const d = `M ${mapPts((p) => p.down_bps).join(' L ')}`
     const u = `M ${mapPts((p) => p.up_bps).join(' L ')}`
-    return { down: d, area: `${d} L ${w},${h} L 0,${h} Z`, up: u }
+    return { down: d, area: `${d} L ${w},${h} L 0,${h} Z`, up: u, peak }
   }, [snapshot.traffic_series])
 
-  const groupTabs = ['ALL', 'PROXY', 'AI', 'DIRECT']
+  const groupTabs = useMemo(() => {
+    const set = new Set<string>(['ALL'])
+    for (const g of snapshot.groups) set.add(g.tag)
+    set.add('DIRECT')
+    return Array.from(set)
+  }, [snapshot.groups])
 
   return (
     <div className="space-y-6">
@@ -68,7 +74,12 @@ export const TrafficView: React.FC<Props> = ({ snapshot, lang, onTraceDomain }) 
       </header>
 
       {/* Clean Borderless Throughput Chart */}
-      <section className="pb-5 border-b border-[var(--line)]">
+      <section className="pb-5 border-b border-[var(--line)] relative">
+        {chart.peak > 0 && (
+          <div className="absolute right-0 top-0 mono text-[10.5px] text-[var(--fg-3)] pointer-events-none">
+            {formatBytesPerSec(chart.peak)}
+          </div>
+        )}
         <svg viewBox="0 0 820 116" className="w-full h-[116px] block">
           <defs>
             <linearGradient id="tr-down-fill" x1="0" y1="0" x2="0" y2="1">
@@ -156,7 +167,9 @@ export const TrafficView: React.FC<Props> = ({ snapshot, lang, onTraceDomain }) 
                 <td className="py-2.5 pr-3 text-right mono text-[var(--fg-2)] whitespace-nowrap">
                   {formatBytes(f.upload_bytes + f.download_bytes)}
                 </td>
-                <td className="py-2.5 text-right mono font-medium whitespace-nowrap">{f.latency_ms} ms</td>
+                <td className="py-2.5 text-right mono font-medium whitespace-nowrap text-[var(--fg-2)]">
+                  {f.latency_ms > 0 ? `${f.latency_ms} ms` : '—'}
+                </td>
                 <td className="py-2.5 text-right">
                   <button
                     type="button"

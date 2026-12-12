@@ -22,6 +22,7 @@ func TestDaemonIPCTransactionalApplyAndAutoRollback(t *testing.T) {
 	d, err := New(Options{
 		DataDir:  dir,
 		Endpoint: sock,
+		Isolated: true,
 		ProbeCheckFn: func(_ context.Context, _ model.VaneConfig) []model.InvariantCheck {
 			if failNextProbe {
 				return []model.InvariantCheck{

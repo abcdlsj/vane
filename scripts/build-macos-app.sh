@@ -28,6 +28,21 @@ if [[ -f "${ROOT}/build/darwin/icon.icns" ]]; then
   cp "${ROOT}/build/darwin/icon.icns" "${APP_BUNDLE}/Contents/Resources/icon.icns"
 fi
 
+# Bundle sing-box inside Vane.app/Contents/Resources/sing-box when available
+SING_BOX_BIN="${VANE_SING_BOX:-$(command -v sing-box || true)}"
+if [[ -z "${SING_BOX_BIN}" && -x "/opt/homebrew/bin/sing-box" ]]; then
+  SING_BOX_BIN="/opt/homebrew/bin/sing-box"
+elif [[ -z "${SING_BOX_BIN}" && -x "/usr/local/bin/sing-box" ]]; then
+  SING_BOX_BIN="/usr/local/bin/sing-box"
+fi
+if [[ -n "${SING_BOX_BIN}" && -x "${SING_BOX_BIN}" ]]; then
+  echo "==> Bundling sing-box from ${SING_BOX_BIN}..."
+  cp "${SING_BOX_BIN}" "${APP_BUNDLE}/Contents/Resources/sing-box"
+  chmod 755 "${APP_BUNDLE}/Contents/Resources/sing-box"
+else
+  echo "==> Warning: sing-box not found; Vane.app will fall back to PATH discovery or isolated mode." >&2
+fi
+
 cat > "${APP_BUNDLE}/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -82,6 +97,9 @@ fi
 echo "==> Signing Vane.app, vane, and vaned with '${IDENTITY}'..."
 codesign "${SIGN_ARGS[@]}" "${ROOT}/bin/vane"
 codesign "${SIGN_ARGS[@]}" "${ROOT}/bin/vaned"
+if [[ -x "${APP_BUNDLE}/Contents/Resources/sing-box" ]]; then
+  codesign "${SIGN_ARGS[@]}" "${APP_BUNDLE}/Contents/Resources/sing-box"
+fi
 codesign "${SIGN_ARGS[@]}" "${APP_BUNDLE}"
 
 echo "==> Verifying Vane.app signature & Designated Requirement..."

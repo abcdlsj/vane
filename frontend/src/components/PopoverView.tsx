@@ -17,6 +17,14 @@ interface Props {
   onRefresh: () => Promise<void>
 }
 
+function rttColor(rtt?: number, health?: string): string {
+  if (health === 'error') return 'var(--err)'
+  if (!rtt || rtt <= 0) return 'var(--fg-3)'
+  if (rtt <= 120) return 'var(--ok)'
+  if (rtt <= 260) return 'var(--warn)'
+  return 'var(--err)'
+}
+
 function MiniSwitch({ active }: { active: boolean }) {
   return (
     <span
@@ -100,7 +108,8 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
 
   const proxyGrp = snapshot.groups.find((g) => g.tag === 'PROXY') ?? snapshot.groups[0]
   const proxyInfo = proxyGrp ? nodeByTag.get(proxyGrp.selected) : undefined
-  const heroErr = proxyGrp?.health === 'error' || (proxyGrp?.rtt_ms ?? 0) <= 0
+  const heroErr = proxyGrp?.health === 'error'
+  const heroNoRtt = heroErr || (proxyGrp?.rtt_ms ?? 0) <= 0
 
   const handleToggleTUN = async () => {
     setBusy(true)
@@ -219,11 +228,11 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
           <div className="flex items-baseline gap-1.5 min-w-0">
             <span
               className="display-num text-[46px]"
-              style={{ color: heroErr ? 'var(--err)' : 'var(--fg)' }}
+              style={{ color: heroErr ? 'var(--err)' : heroNoRtt ? 'var(--fg-3)' : 'var(--fg)' }}
             >
-              {heroErr ? '—' : proxyGrp?.rtt_ms}
+              {heroNoRtt ? '—' : proxyGrp?.rtt_ms}
             </span>
-            {!heroErr && (
+            {!heroNoRtt && (
               <span className="text-[14px] text-[var(--fg-3)] font-normal tracking-normal">ms</span>
             )}
           </div>
@@ -323,9 +332,9 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span
                     className="mono text-[12px] font-medium"
-                    style={{ color: grp.health === 'error' ? 'var(--err)' : 'var(--fg-2)' }}
+                    style={{ color: rttColor(grp.rtt_ms, grp.health) }}
                   >
-                    {grp.rtt_ms > 0 ? `${grp.rtt_ms}ms` : '—'}
+                    {grp.health === 'error' ? t(lang, 'timeout') : grp.rtt_ms > 0 ? `${grp.rtt_ms}ms` : '—'}
                   </span>
                   {isOpen ? (
                     <ChevronDownIcon size={12} strokeWidth={2} className="text-[var(--fg-3)]" />
@@ -364,7 +373,9 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
                         </div>
                         <span
                           className="mono text-[11.5px] shrink-0"
-                          style={{ color: isErr ? 'var(--err)' : active ? 'var(--fg)' : 'var(--fg-3)' }}
+                          style={{
+                            color: ob === 'DIRECT' ? 'var(--teal)' : rttColor(info?.rtt, info?.health),
+                          }}
                         >
                           {ob === 'DIRECT'
                             ? 'direct'

@@ -20,16 +20,18 @@ var version = "0.1.0"
 
 func main() {
 	var (
-		dataDir    string
-		endpoint   string
-		singBoxBin string
-		demoMode   bool
-		showVer    bool
+		dataDir      string
+		endpoint     string
+		singBoxBin   string
+		demoMode     bool
+		isolatedMode bool
+		showVer      bool
 	)
 	flag.StringVar(&dataDir, "data-dir", "", "Directory for Vane config, SQLite ledger, and runtime files")
 	flag.StringVar(&endpoint, "socket", ipc.DefaultEndpoint(), "IPC listen endpoint (unix://... or tcp://...)")
-	flag.StringVar(&singBoxBin, "sing-box", "", "Path to sing-box binary (omit to run in safe isolated mode)")
+	flag.StringVar(&singBoxBin, "sing-box", "", "Path to sing-box binary (auto-detected if omitted)")
 	flag.BoolVar(&demoMode, "demo", false, "Run with clean synthetic demo data in an ephemeral workspace")
+	flag.BoolVar(&isolatedMode, "isolated", false, "Force isolated simulator engine instead of real sing-box")
 	flag.BoolVar(&showVer, "version", false, "Print version and exit")
 	flag.Parse()
 
@@ -42,6 +44,7 @@ func main() {
 		DataDir:        dataDir,
 		Endpoint:       endpoint,
 		SingBoxBin:     singBoxBin,
+		Isolated:       isolatedMode,
 		Demo:           demoMode,
 		EnableTCPProbe: !demoMode,
 	})

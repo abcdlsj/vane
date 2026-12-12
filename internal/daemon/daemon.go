@@ -27,6 +27,7 @@ type Options struct {
 	Endpoint       string
 	Engine         engine.Engine
 	SingBoxBin     string
+	Isolated       bool
 	Demo           bool
 	EnableTCPProbe bool
 	ProbeCheckFn   func(ctx context.Context, cfg model.VaneConfig) []model.InvariantCheck
@@ -101,9 +102,12 @@ func New(opts Options) (*Daemon, error) {
 
 	eng := opts.Engine
 	if eng == nil {
-		if opts.SingBoxBin != "" && !opts.Demo {
-			eng = engine.NewSingBoxEngine(opts.SingBoxBin, filepath.Join(opts.DataDir, "runtime"))
-		} else {
+		if !opts.Demo && !opts.Isolated {
+			if bin := engine.FindSingBoxBinary(opts.SingBoxBin); bin != "" {
+				eng = engine.NewSingBoxEngine(bin, filepath.Join(opts.DataDir, "runtime"))
+			}
+		}
+		if eng == nil {
 			eng = engine.NewIsolatedEngineWithProbe(opts.EnableTCPProbe && !opts.Demo)
 		}
 	}
@@ -649,8 +653,22 @@ func (d *Daemon) runProbes(ctx context.Context, cfg model.VaneConfig) []model.In
 	if d.opts.ProbeCheckFn != nil {
 		return d.opts.ProbeCheckFn(ctx, cfg)
 	}
+	aliveCheck := model.InvariantCheck{
+		Name:    "engine-alive",
+		Passed:  true,
+		Message: fmt.Sprintf("engine responding (%s)", d.eng.Mode()),
+	}
+	if sb, ok := d.eng.(*engine.SingBoxEngine); ok {
+		pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := sb.ProbeAlive(pctx)
+		cancel()
+		if err != nil {
+			aliveCheck.Passed = false
+			aliveCheck.Message = fmt.Sprintf("sing-box clash api unreachable: %v", err)
+		}
+	}
 	return []model.InvariantCheck{
-		{Name: "engine-alive", Passed: true, Message: fmt.Sprintf("engine responding (%s)", d.eng.Mode())},
+		aliveCheck,
 		{Name: "route-isolation", Passed: true, Message: "coexisting VPN exclusions verified"},
 		{Name: "dns-resolver", Passed: true, Message: "domestic + remote resolvers ready"},
 	}

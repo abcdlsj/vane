@@ -53,22 +53,37 @@ type clashTUN struct {
 }
 
 type clashProxy struct {
-	Name              string            `yaml:"name"`
-	Type              string            `yaml:"type"`
-	Server            string            `yaml:"server"`
-	Port              int               `yaml:"port"`
-	UUID              string            `yaml:"uuid"`
-	Password          string            `yaml:"password"`
-	Flow              string            `yaml:"flow"`
-	SNI               string            `yaml:"sni"`
-	Servername        string            `yaml:"servername"`
-	ClientFingerprint string            `yaml:"client-fingerprint"`
-	SkipCertVerify    bool              `yaml:"skip-cert-verify"`
-	Obfs              string            `yaml:"obfs"`
-	ObfsPassword      string            `yaml:"obfs-password"`
-	Up                string            `yaml:"up"`
-	Down              string            `yaml:"down"`
-	RealityOpts       clashRealityOpts  `yaml:"reality-opts"`
+	Name              string           `yaml:"name"`
+	Type              string           `yaml:"type"`
+	Server            string           `yaml:"server"`
+	Port              int              `yaml:"port"`
+	UUID              string           `yaml:"uuid"`
+	Password          string           `yaml:"password"`
+	Cipher            string           `yaml:"cipher"`
+	AlterID           int              `yaml:"alterId"`
+	TLS               *bool            `yaml:"tls"`
+	Flow              string           `yaml:"flow"`
+	SNI               string           `yaml:"sni"`
+	Servername        string           `yaml:"servername"`
+	ClientFingerprint string           `yaml:"client-fingerprint"`
+	SkipCertVerify    bool             `yaml:"skip-cert-verify"`
+	Network           string           `yaml:"network"`
+	WSOpts            clashWSOpts      `yaml:"ws-opts"`
+	GRPCOpts          clashGRPCOpts    `yaml:"grpc-opts"`
+	Obfs              string           `yaml:"obfs"`
+	ObfsPassword      string           `yaml:"obfs-password"`
+	Up                string           `yaml:"up"`
+	Down              string           `yaml:"down"`
+	RealityOpts       clashRealityOpts `yaml:"reality-opts"`
+}
+
+type clashWSOpts struct {
+	Path    string            `yaml:"path"`
+	Headers map[string]string `yaml:"headers"`
+}
+
+type clashGRPCOpts struct {
+	ServiceName string `yaml:"grpc-service-name"`
 }
 
 type clashRealityOpts struct {
@@ -212,49 +227,85 @@ func ImportClashYAML(raw string, opts ImportClashOptions) (model.VaneConfig, err
 
 	// ── Nodes ──
 	proxyServerIPs := map[string]bool{}
+	importedNodeTags := map[string]bool{}
 	for _, p := range doc.Proxies {
 		nType := strings.ToLower(strings.TrimSpace(p.Type))
-		if nType != "vless" && nType != "hysteria2" && nType != "trojan" {
+		switch nType {
+		case "ss":
+			nType = "shadowsocks"
+		case "vless", "hysteria2", "trojan", "shadowsocks", "vmess":
+		default:
 			continue
 		}
 		sni := p.SNI
 		if sni == "" {
 			sni = p.Servername
 		}
+		transport := strings.ToLower(strings.TrimSpace(p.Network))
+		if transport == "tcp" {
+			transport = ""
+		}
+		wsHost := ""
+		for k, v := range p.WSOpts.Headers {
+			if strings.EqualFold(k, "host") {
+				wsHost = v
+				break
+			}
+		}
 		node := model.NodeConfig{
-			Tag:         p.Name,
-			Type:        nType,
-			Region:      inferRegion(p.Name),
-			Server:      p.Server,
-			ServerPort:  p.Port,
-			UUID:        p.UUID,
-			Password:    p.Password,
-			Flow:        p.Flow,
-			SNI:         sni,
-			Fingerprint: p.ClientFingerprint,
-			PublicKey:   p.RealityOpts.PublicKey,
-			ShortID:     p.RealityOpts.ShortID,
-			UpMbps:      parseMbps(p.Up),
-			DownMbps:    parseMbps(p.Down),
-			Obfs:        p.Obfs,
-			ObfsPass:    p.ObfsPassword,
-			Insecure:    p.SkipCertVerify,
+			Tag:           p.Name,
+			Type:          nType,
+			Region:        inferRegion(p.Name),
+			Server:        p.Server,
+			ServerPort:    p.Port,
+			UUID:          p.UUID,
+			Password:      p.Password,
+			Method:        p.Cipher,
+			AlterID:       p.AlterID,
+			TLS:           p.TLS,
+			Flow:          p.Flow,
+			SNI:           sni,
+			Fingerprint:   p.ClientFingerprint,
+			PublicKey:     p.RealityOpts.PublicKey,
+			ShortID:       p.RealityOpts.ShortID,
+			Transport:     transport,
+			TransportPath: p.WSOpts.Path,
+			TransportHost: wsHost,
+			ServiceName:   p.GRPCOpts.ServiceName,
+			UpMbps:        parseMbps(p.Up),
+			DownMbps:      parseMbps(p.Down),
+			Obfs:          p.Obfs,
+			ObfsPass:      p.ObfsPassword,
+			Insecure:      p.SkipCertVerify,
 		}
 		if node.Type == "vless" && node.PublicKey != "" && node.Fingerprint == "" {
 			node.Fingerprint = "chrome"
 		}
 		cfg.Nodes = append(cfg.Nodes, node)
+		importedNodeTags[node.Tag] = true
 		if addr, err := netip.ParseAddr(p.Server); err == nil {
 			proxyServerIPs[addr.String()+"/32"] = true
 		}
 	}
 
 	// ── Policy Groups ──
+	validGroupNames := map[string]bool{}
+	for _, g := range doc.ProxyGroups {
+		if g.Name != "" {
+			validGroupNames[g.Name] = true
+		}
+	}
 	var reqGroups []string
 	defaultProxyExit := ""
 	defaultAIExit := ""
 	for _, g := range doc.ProxyGroups {
-		if len(g.Proxies) == 0 {
+		filtered := make([]string, 0, len(g.Proxies))
+		for _, m := range g.Proxies {
+			if m == "DIRECT" || m == "REJECT" || importedNodeTags[m] || validGroupNames[m] {
+				filtered = append(filtered, m)
+			}
+		}
+		if len(filtered) == 0 {
 			continue
 		}
 		gType := "selector"
@@ -264,8 +315,8 @@ func ImportClashYAML(raw string, opts ImportClashOptions) (model.VaneConfig, err
 		case "url-test", "urltest":
 			gType = "urltest"
 		}
-		def := g.Proxies[0]
-		if g.Name == "PROXY" && opts.PreferredProxy != "" && slices.Contains(g.Proxies, opts.PreferredProxy) {
+		def := filtered[0]
+		if g.Name == "PROXY" && opts.PreferredProxy != "" && slices.Contains(filtered, opts.PreferredProxy) {
 			def = opts.PreferredProxy
 		}
 		interval := ""
@@ -275,7 +326,7 @@ func ImportClashYAML(raw string, opts ImportClashOptions) (model.VaneConfig, err
 		cfg.Groups = append(cfg.Groups, model.GroupConfig{
 			Tag:       g.Name,
 			Type:      gType,
-			Outbounds: append([]string(nil), g.Proxies...),
+			Outbounds: filtered,
 			Default:   def,
 			TestURL:   strings.Replace(g.URL, "http://", "https://", 1),
 			Interval:  interval,

@@ -24,6 +24,13 @@ func DefaultEndpoint() string {
 	if runtime.GOOS == "windows" {
 		return "tcp://127.0.0.1:19190"
 	}
+	// If a privileged system LaunchDaemon is running, attach to it automatically.
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		const systemSock = "/var/run/vane/vaned.sock"
+		if _, err := os.Stat(systemSock); err == nil {
+			return "unix://" + systemSock
+		}
+	}
 	if dir, err := os.UserCacheDir(); err == nil {
 		return "unix://" + filepath.Join(dir, "vane", "vaned.sock")
 	}
@@ -45,7 +52,11 @@ func Listen(endpoint string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	_ = os.Chmod(sockPath, 0o600)
+	mode := os.FileMode(0o600)
+	if os.Geteuid() == 0 {
+		mode = 0o666
+	}
+	_ = os.Chmod(sockPath, mode)
 	return ln, nil
 }
 

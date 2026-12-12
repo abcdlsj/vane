@@ -63,20 +63,36 @@ func TestTrafficLightAlignment(t *testing.T) {
 	}
 }
 
-func TestRenderCompactSpeedTrayPNG(t *testing.T) {
-	var raw []byte
-	runOnMainThread(func() {
-		raw = renderCompactSpeedTrayPNG(trayTemplateIcon, "↑ 420K", "↓ 5.8M")
-	})
-	if len(raw) < 100 {
-		t.Fatalf("expected non-empty PNG bytes, got %d", len(raw))
+func TestRenderMenuBarTemplatePNG(t *testing.T) {
+	cases := []struct {
+		name      string
+		proxy     bool
+		tun       bool
+		showSpeed bool
+		wantW     int
+		wantH     int
+	}{
+		{"standby-icon", false, false, false, 44, 44},
+		{"proxy-icon", true, false, false, 44, 44},
+		{"tun-icon", false, true, false, 44, 44},
+		{"both-icon", true, true, false, 44, 44},
+		{"both-speed", true, true, true, 132, 44},
 	}
-	img, err := png.Decode(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatalf("decode speed tray PNG: %v", err)
-	}
-	b := img.Bounds()
-	if b.Dx() != 128 || b.Dy() != 44 {
-		t.Fatalf("expected 128x44 @2x retina template PNG, got %dx%d", b.Dx(), b.Dy())
+	for _, tc := range cases {
+		var raw []byte
+		runOnMainThread(func() {
+			raw = renderMenuBarTemplatePNG(trayTemplateIcon, tc.proxy, tc.tun, tc.showSpeed, "↑ 420K", "↓ 5.8M")
+		})
+		if len(raw) < 100 {
+			t.Fatalf("%s: expected non-empty PNG bytes, got %d", tc.name, len(raw))
+		}
+		img, err := png.Decode(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("%s: decode PNG: %v", tc.name, err)
+		}
+		b := img.Bounds()
+		if b.Dx() != tc.wantW || b.Dy() != tc.wantH {
+			t.Fatalf("%s: expected %dx%d @2x PNG, got %dx%d", tc.name, tc.wantW, tc.wantH, b.Dx(), b.Dy())
+		}
 	}
 }

@@ -97,18 +97,29 @@ func main() {
 			case "speed":
 				upStr := "↑ " + fmtCompactRate(snap.UpBps)
 				downStr := "↓ " + fmtCompactRate(snap.DownBps)
-				img := renderCompactSpeedTrayPNG(trayTemplateIcon, upStr, downStr)
+				img := renderMenuBarTemplatePNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, true, upStr, downStr)
 				tr.SetTemplateIcon(img)
 				tr.SetLabel("")
 			case "latency":
-				tr.SetTemplateIcon(trayTemplateIcon)
+				img := renderMenuBarTemplatePNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, false, "", "")
+				tr.SetTemplateIcon(img)
 				tr.SetLabel(latencyLabel)
-			default: // "icon" — pure clean icon only
-				tr.SetTemplateIcon(trayTemplateIcon)
+			default: // "icon" — pure state-aware icon only
+				img := renderMenuBarTemplatePNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, false, "", "")
+				tr.SetTemplateIcon(img)
 				tr.SetLabel("")
 			}
 		}
-		tr.SetTooltip(fmt.Sprintf("Vane · %s · %s", snap.SceneName, latencyLabel))
+		modeDesc := "Standby"
+		switch {
+		case snap.SystemProxy && snap.TUNEnabled:
+			modeDesc = "Proxy + TUN"
+		case snap.TUNEnabled:
+			modeDesc = "TUN"
+		case snap.SystemProxy:
+			modeDesc = "System Proxy"
+		}
+		tr.SetTooltip(fmt.Sprintf("Vane · %s · %s · %s", snap.SceneName, modeDesc, latencyLabel))
 	}
 
 	// In --demo mode, always boot an isolated ephemeral daemon so we never touch

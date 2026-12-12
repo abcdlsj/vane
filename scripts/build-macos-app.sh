@@ -89,4 +89,8 @@ codesign --verify --deep --strict "${APP_BUNDLE}"
 codesign -dv --verbose=2 "${APP_BUNDLE}" 2>&1 | grep -E "Identifier=|Authority=|CDHash=" || true
 codesign -dr - "${APP_BUNDLE}" 2>&1 || true
 
+# Refresh macOS LaunchServices icon cache for the rebuilt bundle
+touch "${APP_BUNDLE}"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "${APP_BUNDLE}" >/dev/null 2>&1 || true
+
 echo "==> Built & signed: ${APP_BUNDLE}"

@@ -29,39 +29,44 @@ static BOOL vaneIsDarkAppearance(int darkOverride) {
 // Constructs the sculpted #3 tri-fin silhouette directly as a crisp CoreGraphics vector
 // inside [0..22, 0..22] pt (AppKit y-up), with ~17pt optical span matching native macOS icons.
 static NSBezierPath *vaneTriFinPath(CGFloat offsetX, CGFloat offsetY) {
-	// SVG 44x44 -> 22x22 pt (scale 0.5, y flipped: y' = 22 - y*0.5), expanded slightly for crisp 17pt optical presence
-	// Coordinates directly mapped with generous 2.2pt vertical breathing room inside 22pt menu bar:
+	// Base vector path (~16.9pt span), scaled to 0.82 (~13.85pt optical span) centered in 20x22pt
+	// so a solid filled silhouette matches the visual weight of native macOS stroke icons (Wi-Fi/Clock).
 	NSBezierPath *p = [NSBezierPath bezierPath];
-	// Leading NE apex tip -> upper-right concave flank -> lower-right fin tip -> lower concave arch -> SW wing tip -> NE spine
-	[p moveToPoint:NSMakePoint(offsetX + 18.8, offsetY + 18.8)];
-	[p curveToPoint:NSMakePoint(offsetX + 18.7, offsetY + 16.2)
-	  controlPoint1:NSMakePoint(offsetX + 19.5, offsetY + 18.1)
-	  controlPoint2:NSMakePoint(offsetX + 19.4, offsetY + 17.2)];
-	[p curveToPoint:NSMakePoint(offsetX + 14.9, offsetY + 9.2)
-	  controlPoint1:NSMakePoint(offsetX + 16.8, offsetY + 13.3)
-	  controlPoint2:NSMakePoint(offsetX + 15.1, offsetY + 10.7)];
-	[p curveToPoint:NSMakePoint(offsetX + 16.4, offsetY + 4.3)
-	  controlPoint1:NSMakePoint(offsetX + 14.7, offsetY + 7.7)
-	  controlPoint2:NSMakePoint(offsetX + 15.4, offsetY + 6.0)];
-	[p curveToPoint:NSMakePoint(offsetX + 15.3, offsetY + 2.8)
-	  controlPoint1:NSMakePoint(offsetX + 16.9, offsetY + 3.4)
-	  controlPoint2:NSMakePoint(offsetX + 16.3, offsetY + 2.5)];
-	[p curveToPoint:NSMakePoint(offsetX + 9.8, offsetY + 6.7)
-	  controlPoint1:NSMakePoint(offsetX + 13.5, offsetY + 3.5)
-	  controlPoint2:NSMakePoint(offsetX + 11.6, offsetY + 5.7)];
-	[p curveToPoint:NSMakePoint(offsetX + 3.6, offsetY + 6.7)
-	  controlPoint1:NSMakePoint(offsetX + 8.0, offsetY + 7.6)
-	  controlPoint2:NSMakePoint(offsetX + 5.4, offsetY + 7.0)];
-	[p curveToPoint:NSMakePoint(offsetX + 3.0, offsetY + 8.4)
-	  controlPoint1:NSMakePoint(offsetX + 2.6, offsetY + 6.5)
-	  controlPoint2:NSMakePoint(offsetX + 2.2, offsetY + 7.7)];
-	[p curveToPoint:NSMakePoint(offsetX + 17.5, offsetY + 18.9)
-	  controlPoint1:NSMakePoint(offsetX + 6.5, offsetY + 11.6)
-	  controlPoint2:NSMakePoint(offsetX + 12.1, offsetY + 15.5)];
-	[p curveToPoint:NSMakePoint(offsetX + 18.8, offsetY + 18.8)
-	  controlPoint1:NSMakePoint(offsetX + 18.0, offsetY + 19.2)
-	  controlPoint2:NSMakePoint(offsetX + 18.5, offsetY + 19.1)];
+	[p moveToPoint:NSMakePoint(18.8, 18.8)];
+	[p curveToPoint:NSMakePoint(18.7, 16.2)
+	  controlPoint1:NSMakePoint(19.5, 18.1)
+	  controlPoint2:NSMakePoint(19.4, 17.2)];
+	[p curveToPoint:NSMakePoint(14.9, 9.2)
+	  controlPoint1:NSMakePoint(16.8, 13.3)
+	  controlPoint2:NSMakePoint(15.1, 10.7)];
+	[p curveToPoint:NSMakePoint(16.4, 4.3)
+	  controlPoint1:NSMakePoint(14.7, 7.7)
+	  controlPoint2:NSMakePoint(15.4, 6.0)];
+	[p curveToPoint:NSMakePoint(15.3, 2.8)
+	  controlPoint1:NSMakePoint(16.9, 3.4)
+	  controlPoint2:NSMakePoint(16.3, 2.5)];
+	[p curveToPoint:NSMakePoint(9.8, 6.7)
+	  controlPoint1:NSMakePoint(13.5, 3.5)
+	  controlPoint2:NSMakePoint(11.6, 5.7)];
+	[p curveToPoint:NSMakePoint(3.6, 6.7)
+	  controlPoint1:NSMakePoint(8.0, 7.6)
+	  controlPoint2:NSMakePoint(5.4, 7.0)];
+	[p curveToPoint:NSMakePoint(3.0, 8.4)
+	  controlPoint1:NSMakePoint(2.6, 6.5)
+	  controlPoint2:NSMakePoint(2.2, 7.7)];
+	[p curveToPoint:NSMakePoint(17.5, 18.9)
+	  controlPoint1:NSMakePoint(6.5, 11.6)
+	  controlPoint2:NSMakePoint(12.1, 15.5)];
+	[p curveToPoint:NSMakePoint(18.8, 18.8)
+	  controlPoint1:NSMakePoint(18.0, 19.2)
+	  controlPoint2:NSMakePoint(18.5, 19.1)];
 	[p closePath];
+
+	NSAffineTransform *xf = [NSAffineTransform transform];
+	[xf translateXBy:offsetX + 10.0 yBy:offsetY + 11.0];
+	[xf scaleBy:0.82];
+	[xf translateXBy:-11.0 yBy:-11.0];
+	[p transformUsingAffineTransform:xf];
 	return p;
 }
 
@@ -101,7 +106,7 @@ static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL a
 			mid,       0.72,
 			proxyTip,  1.0,
 			nil];
-		[grad drawFromPoint:NSMakePoint(3.0, 6.5) toPoint:NSMakePoint(19.0, 19.0) options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
+		[grad drawFromPoint:NSMakePoint(3.4, 7.2) toPoint:NSMakePoint(16.6, 17.6) options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
 		[grad release];
 	} else if (tunOn && !sysProxyOn) {
 		// Smooth restrained cobalt bloom on the top-right apex tip
@@ -112,7 +117,7 @@ static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL a
 			mid,       0.70,
 			tunTip,    1.0,
 			nil];
-		[grad drawFromPoint:NSMakePoint(3.0, 6.5) toPoint:NSMakePoint(19.0, 19.0) options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
+		[grad drawFromPoint:NSMakePoint(3.4, 7.2) toPoint:NSMakePoint(16.6, 17.6) options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
 		[grad release];
 	} else {
 		// Both System Proxy + TUN active:
@@ -124,7 +129,7 @@ static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL a
 			midTun,    0.72,
 			tunTip,    1.0,
 			nil];
-		[topGrad drawFromPoint:NSMakePoint(3.0, 6.5) toPoint:NSMakePoint(19.0, 19.0) options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
+		[topGrad drawFromPoint:NSMakePoint(3.4, 7.2) toPoint:NSMakePoint(16.6, 17.6) options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
 		[topGrad release];
 
 		// Softly blend restrained emerald onto the lower-right stabilizing corner
@@ -133,7 +138,7 @@ static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL a
 			[proxyTip colorWithAlphaComponent:0.42], 0.45,
 			[proxyTip colorWithAlphaComponent:0.0],  1.0,
 			nil];
-		[botGrad drawFromPoint:NSMakePoint(16.2, 2.8) toPoint:NSMakePoint(11.0, 9.6) options:0];
+		[botGrad drawFromPoint:NSMakePoint(14.4, 4.2) toPoint:NSMakePoint(10.0, 9.8) options:0];
 		[botGrad release];
 	}
 
@@ -160,7 +165,7 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 
 	@autoreleasepool {
 		BOOL isDark = vaneIsDarkAppearance(darkOverride);
-		const CGFloat ptW = showSpeed ? 62.0 : 22.0;
+		const CGFloat ptW = showSpeed ? 58.0 : 20.0;
 		const CGFloat ptH = 22.0;
 		const NSInteger pxW = (NSInteger)(ptW * 2.0);
 		const NSInteger pxH = (NSInteger)(ptH * 2.0);
@@ -223,8 +228,8 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 			NSString *upStr = upCStr ? [NSString stringWithUTF8String:upCStr] : @"";
 			NSString *downStr = downCStr ? [NSString stringWithUTF8String:downCStr] : @"";
 
-			[upStr drawInRect:NSMakeRect(22.0, 10.8, 39.0, 9.8) withAttributes:upAttrs];
-			[downStr drawInRect:NSMakeRect(22.0, 1.8, 39.0, 9.8) withAttributes:downAttrs];
+			[upStr drawInRect:NSMakeRect(19.0, 10.8, 38.0, 9.8) withAttributes:upAttrs];
+			[downStr drawInRect:NSMakeRect(19.0, 1.8, 38.0, 9.8) withAttributes:downAttrs];
 
 			[ps release];
 		}

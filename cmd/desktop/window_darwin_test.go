@@ -63,26 +63,31 @@ func TestTrafficLightAlignment(t *testing.T) {
 	}
 }
 
-func TestRenderMenuBarTemplatePNG(t *testing.T) {
+func TestRenderMenuBarIconPNG(t *testing.T) {
 	cases := []struct {
 		name      string
 		proxy     bool
 		tun       bool
 		showSpeed bool
+		wantTpl   bool
 		wantW     int
 		wantH     int
 	}{
-		{"standby-icon", false, false, false, 40, 44},
-		{"proxy-icon", true, false, false, 40, 44},
-		{"tun-icon", false, true, false, 40, 44},
-		{"both-icon", true, true, false, 40, 44},
-		{"both-speed", true, true, true, 120, 44},
+		{"standby-icon", false, false, false, true, 44, 44},
+		{"proxy-icon", true, false, false, false, 44, 44},
+		{"tun-icon", false, true, false, false, 44, 44},
+		{"both-icon", true, true, false, false, 44, 44},
+		{"both-speed", true, true, true, false, 124, 44},
 	}
 	for _, tc := range cases {
 		var raw []byte
+		var isTpl bool
 		runOnMainThread(func() {
-			raw = renderMenuBarTemplatePNG(trayTemplateIcon, tc.proxy, tc.tun, tc.showSpeed, "↑ 420K", "↓ 5.8M")
+			raw, isTpl = renderMenuBarIconPNGWithAppearance(trayTemplateIcon, tc.proxy, tc.tun, tc.showSpeed, "↑ 420K", "↓ 5.8M", 0)
 		})
+		if isTpl != tc.wantTpl {
+			t.Fatalf("%s: expected isTemplate=%v, got %v", tc.name, tc.wantTpl, isTpl)
+		}
 		if len(raw) < 100 {
 			t.Fatalf("%s: expected non-empty PNG bytes, got %d", tc.name, len(raw))
 		}
@@ -93,6 +98,15 @@ func TestRenderMenuBarTemplatePNG(t *testing.T) {
 		b := img.Bounds()
 		if b.Dx() != tc.wantW || b.Dy() != tc.wantH {
 			t.Fatalf("%s: expected %dx%d @2x PNG, got %dx%d", tc.name, tc.wantW, tc.wantH, b.Dx(), b.Dy())
+		}
+		// Optional visual preview dump when VANE_DUMP_TRAY_DIR is set
+		if dir := os.Getenv("VANE_DUMP_TRAY_DIR"); dir != "" {
+			_ = os.WriteFile(dir+"/light-"+tc.name+".png", raw, 0o644)
+			var darkRaw []byte
+			runOnMainThread(func() {
+				darkRaw, _ = renderMenuBarIconPNGWithAppearance(trayTemplateIcon, tc.proxy, tc.tun, tc.showSpeed, "↑ 420K", "↓ 5.8M", 1)
+			})
+			_ = os.WriteFile(dir+"/dark-"+tc.name+".png", darkRaw, 0o644)
 		}
 	}
 }

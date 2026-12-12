@@ -93,21 +93,26 @@ func main() {
 		}
 
 		if runtime.GOOS == "darwin" {
+			applyTray := func(img []byte, isTemplate bool, label string) {
+				if isTemplate {
+					tr.SetTemplateIcon(img)
+				} else {
+					tr.SetIcon(img)
+				}
+				tr.SetLabel(label)
+			}
 			switch mode {
 			case "speed":
 				upStr := "↑ " + fmtCompactRate(snap.UpBps)
 				downStr := "↓ " + fmtCompactRate(snap.DownBps)
-				img := renderMenuBarTemplatePNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, true, upStr, downStr)
-				tr.SetTemplateIcon(img)
-				tr.SetLabel("")
+				img, isTpl := renderMenuBarIconPNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, true, upStr, downStr)
+				applyTray(img, isTpl, "")
 			case "latency":
-				img := renderMenuBarTemplatePNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, false, "", "")
-				tr.SetTemplateIcon(img)
-				tr.SetLabel(latencyLabel)
+				img, isTpl := renderMenuBarIconPNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, false, "", "")
+				applyTray(img, isTpl, latencyLabel)
 			default: // "icon" — pure state-aware icon only
-				img := renderMenuBarTemplatePNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, false, "", "")
-				tr.SetTemplateIcon(img)
-				tr.SetLabel("")
+				img, isTpl := renderMenuBarIconPNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, false, "", "")
+				applyTray(img, isTpl, "")
 			}
 		}
 		modeDesc := "Standby"

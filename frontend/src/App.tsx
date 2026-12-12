@@ -459,27 +459,46 @@ export const App: React.FC = () => {
                     <div className="divide-y divide-[var(--line)]">
                       {snapshot.nodes.map((n) => {
                         const isProxy = proxyGrp?.selected === n.tag
+                        const isAI = aiGrp?.selected === n.tag
                         const isErr = n.health === 'error'
+                        const proto = n.type === 'hysteria2' ? 'hy2' : n.type
                         return (
                           <button
                             key={n.tag}
                             type="button"
                             onClick={() => handleSwitch('PROXY', n.tag)}
-                            className="w-full py-2.5 px-1.5 -mx-1.5 rounded-md flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                            className="w-full py-2 px-1.5 -mx-1.5 rounded-md flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                           >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="mono text-[11px] font-semibold w-6 text-[var(--fg-3)] shrink-0">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="mono text-[10.5px] font-semibold w-5 text-[var(--fg-3)] shrink-0">
                                 {n.region}
                               </span>
-                              <span className="text-[13px] font-medium truncate">{n.tag}</span>
-                              <span className="mono text-[11px] text-[var(--fg-3)] shrink-0">{n.type}</span>
+                              <span
+                                className="text-[12.5px] truncate"
+                                style={{
+                                  fontWeight: isProxy || isAI ? 600 : 450,
+                                  color: isErr ? 'var(--fg-3)' : 'var(--fg)',
+                                }}
+                              >
+                                {n.tag}
+                              </span>
+                              <span className="mono text-[10.5px] text-[var(--fg-3)] shrink-0">{proto}</span>
                               {isProxy && (
                                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--ok)] shrink-0" />
                               )}
+                              {isAI && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-[var(--ai)] shrink-0" />
+                              )}
                             </div>
                             <span
-                              className="mono text-[13.5px] font-semibold whitespace-nowrap shrink-0"
-                              style={{ color: isErr ? 'var(--err)' : 'var(--fg)' }}
+                              className="mono text-[12.5px] font-medium whitespace-nowrap shrink-0"
+                              style={{
+                                color: isErr
+                                  ? 'var(--err)'
+                                  : isProxy || isAI
+                                    ? 'var(--fg)'
+                                    : 'var(--fg-2)',
+                              }}
                             >
                               {isErr ? t(lang, 'timeout') : `${n.rtt_ms} ms`}
                             </span>

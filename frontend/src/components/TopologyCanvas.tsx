@@ -1,13 +1,18 @@
 import React, { useMemo, useState } from 'react'
 import { type Lang, t } from '../i18n'
 import type { NodeStatus, TopologySnapshot } from '../types'
-import { ArrowRightIcon, CheckIcon, RadarIcon, RouteIcon } from './Icons'
+import { ArrowRightIcon, CheckIcon, ChevronDownIcon, RadarIcon, RouteIcon } from './Icons'
 
 interface Props {
   snapshot: TopologySnapshot
   lang: Lang
   onSwitch: (group: string, outbound: string) => Promise<void>
   onTraceDomain: (domain: string) => void
+}
+
+function shortProto(proto: string): string {
+  if (proto === 'hysteria2') return 'hy2'
+  return proto
 }
 
 function buildSmoothSparkPath(history: number[], x0: number, yMid: number, w: number, h: number): string {
@@ -33,9 +38,28 @@ function buildSmoothSparkPath(history: number[], x0: number, yMid: number, w: nu
   return d
 }
 
+interface ExitBranch {
+  id: string
+  label: string
+  sub: string
+  region: string
+  rttText: string
+  roleTag: string
+  active: boolean
+  health: 'ok' | 'ai' | 'warn' | 'error' | 'standby'
+  history: number[]
+  node?: NodeStatus
+  fromTunnel: 'tun' | 'bypass'
+}
+
+// Active-Routes-First Architectural Topology:
+// - Displays ONLY live active routing paths (PROXY, AI, DIRECT) by default so
+//   even 8–50 node configs remain serene, spacious, and immediately scannable.
+// - Provides a quiet 1-click toggle to expand standby branches when inspecting.
 export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTraceDomain }) => {
   const [hoveredExit, setHoveredExit] = useState<string | null>(null)
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
+  const [showStandby, setShowStandby] = useState(false)
   const [switching, setSwitching] = useState<string | null>(null)
 
   const primaryIface = useMemo(
@@ -46,38 +70,27 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
   const proxyGroup = snapshot.groups.find((g) => g.tag === 'PROXY')
   const aiGroup = snapshot.groups.find((g) => g.tag === 'AI')
 
-  const exits = useMemo(() => {
-    const list: Array<{
-      id: string
-      label: string
-      sub: string
-      region: string
-      rttText: string
-      roleTag: string
-      active: boolean
-      health: 'ok' | 'ai' | 'warn' | 'error' | 'standby'
-      history: number[]
-      node?: NodeStatus
-      fromTunnel: 'tun' | 'bypass'
-    }> = []
+  const { activeExits, standbyExits } = useMemo(() => {
+    const activeList: ExitBranch[] = []
+    const standbyList: ExitBranch[] = []
 
     for (const n of snapshot.nodes) {
       const isProxy = proxyGroup?.selected === n.tag
       const isAI = aiGroup?.selected === n.tag
       const roles: string[] = []
-      if (isAI) roles.push('AI')
       if (isProxy) roles.push('PROXY')
+      if (isAI) roles.push('AI')
       const active = roles.length > 0
 
-      let health: 'ok' | 'ai' | 'warn' | 'error' | 'standby' = active ? 'ok' : 'standby'
+      let health: ExitBranch['health'] = active ? 'ok' : 'standby'
       if (n.health === 'error') health = 'error'
       else if (n.health === 'warn') health = 'warn'
       else if (isAI && !isProxy) health = 'ai'
 
-      list.push({
+      const item: ExitBranch = {
         id: n.tag,
         label: n.tag,
-        sub: `${n.region} · ${n.type}`,
+        sub: `${n.region} · ${shortProto(n.type)}`,
         region: n.region,
         rttText: n.health === 'error' || n.rtt_ms <= 0 ? t(lang, 'timeout') : `${n.rtt_ms} ms`,
         roleTag: roles.join(' + '),
@@ -86,10 +99,19 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
         history: n.history_ms || [],
         node: n,
         fromTunnel: 'tun',
-      })
+      }
+      if (active) activeList.push(item)
+      else standbyList.push(item)
     }
 
-    list.push({
+    // Order PROXY before AI cleanly
+    activeList.sort((a, b) => {
+      const aP = a.roleTag.includes('PROXY') ? 0 : 1
+      const bP = b.roleTag.includes('PROXY') ? 0 : 1
+      return aP - bP
+    })
+
+    const directItem: ExitBranch = {
       id: 'DIRECT',
       label: 'DIRECT',
       sub: 'CN · bypass',
@@ -100,20 +122,29 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
       health: 'ok',
       history: [6, 7, 6, 7, 7, 6, 7, 6, 7, 7],
       fromTunnel: 'bypass',
-    })
-    return list
+    }
+    activeList.push(directItem)
+
+    return { activeExits: activeList, standbyExits: standbyList }
   }, [snapshot.nodes, proxyGroup, aiGroup, lang])
+
+  const visibleExits = useMemo(
+    () => (showStandby ? [...activeExits.slice(0, -1), ...standbyExits, activeExits[activeExits.length - 1]] : activeExits),
+    [showStandby, activeExits, standbyExits],
+  )
 
   const selectedNode = useMemo(
     () => snapshot.nodes.find((n) => n.tag === selectedTag) ?? null,
     [snapshot.nodes, selectedTag],
   )
 
-  const rowGap = exits.length > 6 ? 40 : 46
-  const topPad = 40
-  const svgH = Math.max(250, topPad + exits.length * rowGap + 10)
-  const tunY = topPad + Math.max(0, (exits.length - 2) * rowGap) / 2
-  const bypassY = topPad + (exits.length - 1) * rowGap
+  const rowGap = showStandby && visibleExits.length > 6 ? 40 : 54
+  const topPad = 46
+  const svgH = Math.max(198, topPad + (visibleExits.length - 1) * rowGap + 30)
+  const tunCount = Math.max(1, visibleExits.length - 1)
+  const tunY = topPad + ((tunCount - 1) * rowGap) / 2
+  const bypassY = topPad + (visibleExits.length - 1) * rowGap
+  const ifaceY = (tunY + bypassY) / 2
 
   const colorOf = (h: string) => {
     if (h === 'ai') return 'var(--ai)'
@@ -135,21 +166,18 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
   const tunnelSummary =
     snapshot.tunnels.length > 0
       ? snapshot.tunnels.map((tu) => tu.name).slice(0, 2).join(' · ')
-      : '198.18/16 · 100.64/10'
+      : 'LAN · Private'
 
   return (
-    <section className="pb-6 border-b border-[var(--line)]">
+    <section className="pb-5 border-b border-[var(--line)]">
       {/* Frameless Architectural SVG Canvas */}
       <div className="w-full overflow-x-auto">
-        <svg
-          viewBox={`0 0 860 ${svgH}`}
-          className="w-full min-w-[700px] h-auto block select-none"
-        >
+        <svg viewBox={`0 0 860 ${svgH}`} className="w-full min-w-[680px] h-auto block select-none">
           {/* Column Captions */}
           <text x="0" y="14" fill="var(--fg-3)" fontSize="10" fontWeight="600" letterSpacing="0.08em">
             {t(lang, 'colInterface').toUpperCase()}
           </text>
-          <text x="218" y="14" fill="var(--fg-3)" fontSize="10" fontWeight="600" letterSpacing="0.08em">
+          <text x="216" y="14" fill="var(--fg-3)" fontSize="10" fontWeight="600" letterSpacing="0.08em">
             {t(lang, 'colTunnel').toUpperCase()}
           </text>
           <text x="484" y="14" fill="var(--fg-3)" fontSize="10" fontWeight="600" letterSpacing="0.08em">
@@ -157,52 +185,52 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
           </text>
 
           {/* Left: Primary Physical Interface */}
-          <circle cx="8" cy={tunY} r="4.5" fill="var(--fg)" />
-          <text x="22" y={tunY - 3} fill="var(--fg)" fontSize="13" fontWeight="600">
+          <circle cx="8" cy={ifaceY} r="4.5" fill="var(--fg)" />
+          <text x="22" y={ifaceY - 3} fill="var(--fg)" fontSize="13" fontWeight="600">
             {primaryIface ? `${primaryIface.name} · ${primaryIface.kind}` : 'en0 · wifi'}
           </text>
-          <text x="22" y={tunY + 14} fill="var(--fg-2)" fontSize="11.5" className="mono">
+          <text x="22" y={ifaceY + 14} fill="var(--fg-2)" fontSize="11.5" className="mono">
             {primaryIface?.ipv4 || '127.0.0.1'}
           </text>
 
-          {/* Trunk Lines: Interface -> TUN & Interface -> Bypass */}
+          {/* Trunk Lines: Interface -> Core & Interface -> Bypass */}
           <path
-            d={`M 152 ${tunY} C 182 ${tunY}, 186 ${tunY}, 214 ${tunY}`}
+            d={`M 148 ${ifaceY} C 180 ${ifaceY}, 182 ${tunY}, 212 ${tunY}`}
             fill="none"
             stroke="var(--fg)"
-            strokeWidth="1.6"
+            strokeWidth="1.65"
             opacity={hoveredExit && hoveredExit === 'DIRECT' ? 0.16 : 0.72}
           />
           <path
-            d={`M 152 ${tunY} C 188 ${tunY}, 182 ${bypassY}, 214 ${bypassY}`}
+            d={`M 148 ${ifaceY} C 180 ${ifaceY}, 182 ${bypassY}, 212 ${bypassY}`}
             fill="none"
             stroke="var(--teal)"
-            strokeWidth="1.25"
-            opacity={hoveredExit && hoveredExit !== 'DIRECT' ? 0.14 : 0.6}
+            strokeWidth="1.35"
+            opacity={hoveredExit && hoveredExit !== 'DIRECT' ? 0.14 : 0.65}
           />
 
           {/* Middle Hub 1: sing-box */}
-          <circle cx="222" cy={tunY} r="5" fill={snapshot.tun_enabled ? 'var(--ok)' : 'var(--fg)'} />
-          <text x="236" y={tunY - 3} fill="var(--fg)" fontSize="13" fontWeight="600">
+          <circle cx="220" cy={tunY} r="4.8" fill={snapshot.tun_enabled ? 'var(--ok)' : 'var(--fg)'} />
+          <text x="234" y={tunY - 3} fill="var(--fg)" fontSize="13" fontWeight="600">
             sing-box
           </text>
-          <text x="236" y={tunY + 14} fill="var(--fg-2)" fontSize="11" className="mono">
+          <text x="234" y={tunY + 14} fill="var(--fg-2)" fontSize="11" className="mono">
             {snapshot.tun_address}
           </text>
 
-          {/* Middle Hub 2: Isolated Tunnels / Bypass */}
-          <circle cx="222" cy={bypassY} r="4" fill="var(--teal)" />
-          <text x="236" y={bypassY - 3} fill="var(--fg)" fontSize="12.5" fontWeight="500">
+          {/* Middle Hub 2: Bypass / Coexisting Tunnels */}
+          <circle cx="220" cy={bypassY} r="4" fill="var(--teal)" />
+          <text x="234" y={bypassY - 3} fill="var(--fg)" fontSize="12.5" fontWeight="500">
             {t(lang, 'bypassHub')}
           </text>
-          <text x="236" y={bypassY + 14} fill="var(--fg-2)" fontSize="11" className="mono">
+          <text x="234" y={bypassY + 14} fill="var(--fg-2)" fontSize="11" className="mono">
             {tunnelSummary}
           </text>
 
           {/* Right Branches & Frameless Exit Nodes */}
-          {exits.map((ex, idx) => {
+          {visibleExits.map((ex, idx) => {
             const y = topPad + idx * rowGap
-            const srcX = 392
+            const srcX = 374
             const srcY = ex.fromTunnel === 'bypass' ? bypassY : tunY
             const dstX = 484
             const isDim = hoveredExit !== null && hoveredExit !== ex.id
@@ -218,7 +246,7 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
                 ? 'var(--err)'
                 : 'var(--line-strong)'
 
-            const dPath = `M ${srcX} ${srcY} C ${srcX + 44} ${srcY}, ${dstX - 44} ${y}, ${dstX - 4} ${y}`
+            const dPath = `M ${srcX} ${srcY} C ${srcX + 52} ${srcY}, ${dstX - 52} ${y}, ${dstX - 4} ${y}`
             const sparkPath = buildSmoothSparkPath(ex.history, dstX + 214, y, 70, 12)
 
             return (
@@ -235,9 +263,9 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
                   d={dPath}
                   fill="none"
                   stroke={strokeColor}
-                  strokeWidth={isHi ? 2.1 : ex.active ? 1.5 : 1.1}
+                  strokeWidth={isHi ? 2.1 : ex.active ? 1.65 : 1.05}
                   strokeDasharray={!ex.active ? '3 4' : undefined}
-                  opacity={ex.active ? (isHi ? 1 : 0.72) : 0.45}
+                  opacity={ex.active ? (isHi ? 1 : 0.78) : 0.42}
                 />
                 {ex.active && ex.health !== 'error' && (
                   <path
@@ -246,15 +274,15 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
                     stroke={strokeColor}
                     strokeWidth="2.1"
                     className="rail-pulse"
-                    opacity={isHi ? 0.95 : 0.5}
+                    opacity={isHi ? 0.95 : 0.55}
                   />
                 )}
 
-                {/* Group Role Label perched cleanly above line end */}
+                {/* Role label positioned cleanly above flat approach near destination */}
                 {ex.roleTag && (
                   <text
-                    x={dstX - 14}
-                    y={y - 7}
+                    x={dstX - 16}
+                    y={y - 9}
                     textAnchor="end"
                     fill={ex.health === 'ai' ? 'var(--ai)' : 'var(--fg-3)'}
                     fontSize="9.5"
@@ -265,24 +293,30 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
                   </text>
                 )}
 
-                {/* Invisible Hit Plate (subtle tint ONLY on hover/select) */}
+                {/* Invisible Hit Plate */}
                 <rect
                   x={dstX - 8}
-                  y={y - 18}
+                  y={y - 19}
                   width="380"
-                  height="36"
+                  height="38"
                   rx="8"
                   fill={isSel ? 'var(--bg-subtle)' : isHi ? 'var(--bg-hover)' : 'transparent'}
                 />
 
                 {/* Node Pin */}
-                <circle cx={dstX + 2} cy={y} r={isHi ? 4.5 : 3.5} fill={colorOf(ex.health)} />
+                <circle cx={dstX + 2} cy={y} r={isHi ? 4.5 : ex.active ? 3.8 : 3.0} fill={colorOf(ex.health)} />
 
                 {/* Node Label + Sub */}
-                <text x={dstX + 16} y={y - 2} fill="var(--fg)" fontSize="13" fontWeight={ex.active || isSel ? 600 : 500}>
+                <text
+                  x={dstX + 16}
+                  y={y - 2}
+                  fill={ex.active || isSel ? 'var(--fg)' : 'var(--fg-2)'}
+                  fontSize="13"
+                  fontWeight={ex.active || isSel ? 600 : 500}
+                >
                   {ex.label}
                 </text>
-                <text x={dstX + 16} y={y + 13} fill="var(--fg-2)" fontSize="11" className="mono">
+                <text x={dstX + 16} y={y + 13} fill="var(--fg-3)" fontSize="11" className="mono">
                   {ex.sub}
                 </text>
 
@@ -291,10 +325,10 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
                   <path
                     fill="none"
                     stroke={ex.active ? colorOf(ex.health) : 'var(--fg-3)'}
-                    strokeWidth="1.4"
+                    strokeWidth="1.45"
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    opacity={ex.active ? 0.85 : 0.4}
+                    opacity={ex.active ? 0.85 : 0.35}
                     d={sparkPath}
                   />
                 )}
@@ -304,9 +338,9 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
                   x="844"
                   y={y + 4}
                   textAnchor="end"
-                  fill={ex.health === 'error' ? 'var(--err)' : 'var(--fg)'}
-                  fontSize="13"
-                  fontWeight="600"
+                  fill={ex.health === 'error' ? 'var(--err)' : ex.active ? 'var(--fg)' : 'var(--fg-2)'}
+                  fontSize={ex.active ? '13.5' : '12.5'}
+                  fontWeight={ex.active ? 600 : 500}
                   className="mono"
                 >
                   {ex.rttText}
@@ -317,9 +351,36 @@ export const TopologyCanvas: React.FC<Props> = ({ snapshot, lang, onSwitch, onTr
         </svg>
       </div>
 
+      {/* Subtle Standby Expansion Toggle (only shown when standby nodes exist) */}
+      {standbyExits.length > 0 && (
+        <div className="mt-1 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setShowStandby((v) => !v)}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11.5px] text-[var(--fg-3)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+          >
+            <span>
+              {showStandby
+                ? lang === 'zh'
+                  ? '收起备用路径'
+                  : 'Hide standby'
+                : lang === 'zh'
+                  ? `+${standbyExits.length} 条备用路径`
+                  : `+${standbyExits.length} standby`}
+            </span>
+            <ChevronDownIcon
+              size={12}
+              strokeWidth={2}
+              className="transition-transform"
+              style={{ transform: showStandby ? 'rotate(180deg)' : 'rotate(0deg)' }}
+            />
+          </button>
+        </div>
+      )}
+
       {/* On-demand inline inspection bar (only shown when user clicks an exit node) */}
       {selectedNode && (
-        <div className="mt-4 pt-3.5 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
+        <div className="mt-3.5 pt-3.5 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <span
               className="w-2 h-2 rounded-full shrink-0"

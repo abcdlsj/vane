@@ -506,13 +506,24 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 			}
 			routeRules = append(routeRules, map[string]any{"rule_set": sets, "outbound": r.Outbound})
 		case "geoip":
-			sets := make([]string, 0, len(r.Values))
+			var sets []string
+			hasPrivate := false
 			for _, v := range r.Values {
-				tag := "geoip-" + v
+				lv := strings.ToLower(strings.TrimSpace(v))
+				if lv == "lan" || lv == "private" {
+					hasPrivate = true
+					continue
+				}
+				tag := "geoip-" + lv
 				addRuleSet(tag)
 				sets = append(sets, tag)
 			}
-			routeRules = append(routeRules, map[string]any{"rule_set": sets, "outbound": r.Outbound})
+			if hasPrivate {
+				routeRules = append(routeRules, map[string]any{"ip_is_private": true, "outbound": r.Outbound})
+			}
+			if len(sets) > 0 {
+				routeRules = append(routeRules, map[string]any{"rule_set": sets, "outbound": r.Outbound})
+			}
 		}
 	}
 
@@ -539,9 +550,6 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 			"type":   "remote",
 			"format": "binary",
 			"url":    rsURL,
-		}
-		if hasProxyGroup {
-			def["download_detour"] = "PROXY"
 		}
 		ruleSetDefs = append(ruleSetDefs, def)
 	}

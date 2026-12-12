@@ -697,7 +697,8 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 	}
 
 	// Wait for Clash API readiness or early exit (e.g. port collision / TUN permission error).
-	readyDeadline := time.Now().Add(4 * time.Second)
+	// Allow up to 15s for first-boot cold-cache remote rule_set downloads.
+	readyDeadline := time.Now().Add(15 * time.Second)
 	ready := false
 	for time.Now().Before(readyDeadline) {
 		select {

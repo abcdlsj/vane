@@ -47,6 +47,16 @@ func FindSingBoxBinary(explicit string) string {
 			"/usr/local/bin/sing-box",
 			"/usr/bin/sing-box",
 		)
+	} else if runtime.GOOS == "windows" {
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			candidates = append(candidates, filepath.Join(localAppData, "Vane", "bin", binName))
+		}
+		if progFiles := strings.TrimSpace(os.Getenv("ProgramFiles")); progFiles != "" {
+			candidates = append(candidates, filepath.Join(progFiles, "sing-box", binName))
+		}
+		if home, err := os.UserHomeDir(); err == nil {
+			candidates = append(candidates, filepath.Join(home, "scoop", "shims", binName))
+		}
 	}
 
 	for _, c := range candidates {

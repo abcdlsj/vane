@@ -290,7 +290,7 @@ func main() {
 		time.AfterFunc(400*time.Millisecond, revealMain)
 	})
 
-	if runtime.GOOS == "darwin" {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		mainWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 			mainWin.Hide()
 			e.Cancel()
@@ -314,6 +314,9 @@ func main() {
 				application.MacWindowCollectionBehaviorFullScreenAuxiliary |
 				application.MacWindowCollectionBehaviorStationary |
 				application.MacWindowCollectionBehaviorIgnoresCycle,
+		},
+		Windows: application.WindowsWindow{
+			HiddenOnTaskbar: true,
 		},
 	})
 	popWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {

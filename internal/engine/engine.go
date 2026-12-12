@@ -353,6 +353,7 @@ func pingOnce(ctx context.Context, host string) (int, bool) {
 	default:
 		cmd = exec.CommandContext(pctx, "ping", "-c", "1", "-W", "2", host)
 	}
+	hideSubprocessWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return 0, false
@@ -613,7 +614,9 @@ func (s *SingBoxEngine) ProbeAlive(ctx context.Context) error {
 }
 
 func (s *SingBoxEngine) checkJSON(path string) error {
-	out, err := exec.Command(s.binPath, "check", "-c", path).CombinedOutput()
+	cmd := exec.Command(s.binPath, "check", "-c", path)
+	hideSubprocessWindow(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("sing-box check failed: %s (%w)", string(bytes.TrimSpace(out)), err)
 	}
@@ -647,7 +650,9 @@ func (s *SingBoxEngine) stopLocked() {
 		s.stopCh = nil
 	}
 	if s.cmd != nil && s.cmd.Process != nil {
-		_ = s.cmd.Process.Signal(os.Interrupt)
+		if err := s.cmd.Process.Signal(os.Interrupt); err != nil {
+			_ = s.cmd.Process.Kill()
+		}
 		done := s.procDone
 		if done != nil {
 			select {
@@ -678,6 +683,7 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 	}
 
 	cmd := exec.Command(s.binPath, "run", "-c", cfgPath, "-D", s.workDir)
+	hideSubprocessWindow(cmd)
 	cmd.Dir = s.workDir
 	cmd.Stdout = lf
 	cmd.Stderr = lf

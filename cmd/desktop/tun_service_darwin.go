@@ -158,13 +158,16 @@ func buildTUNServicePlist(installDir, dataDir string) string {
 }
 
 func buildTUNServiceStopLines() []string {
-	prefix := tunServiceInstallDir + "/"
+	// Anchor to argv[0] so pkill/pgrep only matches the installed vaned/sing-box
+	// binaries and never kills the parent osascript / sh -c process whose argv
+	// contains the install script text itself.
+	pattern := fmt.Sprintf("^%s/(vaned|sing-box)([[:space:]]|$)", tunServiceInstallDir)
 	return []string{
 		fmt.Sprintf("launchctl bootout system %s 2>/dev/null || true", shellQuote(tunServicePlistPath)),
 		fmt.Sprintf("launchctl bootout system/%s 2>/dev/null || true", tunServiceLabel),
-		fmt.Sprintf("pkill -TERM -f %s 2>/dev/null || true", shellQuote(prefix)),
-		fmt.Sprintf("for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f %s >/dev/null 2>&1 || break; sleep 0.15; done", shellQuote(prefix)),
-		fmt.Sprintf("pkill -KILL -f %s 2>/dev/null || true", shellQuote(prefix)),
+		fmt.Sprintf("pkill -TERM -f %s 2>/dev/null || true", shellQuote(pattern)),
+		fmt.Sprintf("for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f %s >/dev/null 2>&1 || break; sleep 0.15; done", shellQuote(pattern)),
+		fmt.Sprintf("pkill -KILL -f %s 2>/dev/null || true", shellQuote(pattern)),
 	}
 }
 

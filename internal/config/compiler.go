@@ -359,24 +359,8 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 		})
 	}
 
-	// Route domestic domains to domestic DoH (before FakeIP when TUN is enabled).
-	usesGeositeCN := false
-	for _, r := range cfg.Rules {
-		if r.Type == "geosite" && slices.Contains(r.Values, "cn") {
-			usesGeositeCN = true
-			break
-		}
-	}
-	if usesGeositeCN {
-		addRuleSet("geosite-cn")
-		dnsRules = append(dnsRules, map[string]any{
-			"rule_set": []string{"geosite-cn"},
-			"server":   "dns-local",
-		})
-	}
-
-	// When TUN is enabled, honor fake_ip_filter bypass rules BEFORE routing
-	// remaining A/AAAA queries into FakeIP.
+	// When TUN is enabled, honor fake_ip_filter bypass rules BEFORE any FakeIP
+	// rules (including proxy-rule FakeIP rules emitted below).
 	if cfg.Base.TUN.Enabled {
 		var exactDoms, suffixDoms, regexDoms []string
 		for _, pat := range cfg.Base.DNS.FakeIPFilter {
@@ -408,6 +392,50 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 			}
 			dnsRules = append(dnsRules, bypassRule)
 		}
+	}
+
+	// Mirror domain-matching routing rules in exact priority order up to
+	// geosite(cn) so higher-priority proxy rules (e.g. gstatic.com / google.com
+	// -> AI) resolve via FakeIP / dns-remote instead of being hijacked by
+	// geosite-cn -> dns-local (which includes google-cn domains like
+	// www.gstatic.com and returns CN IPs that fail when routed via proxy).
+	allRules := make([]model.RuleConfig, 0, len(scene.ExtraRules)+len(cfg.Rules))
+	allRules = append(allRules, scene.ExtraRules...)
+	allRules = append(allRules, cfg.Rules...)
+	for _, r := range allRules {
+		if r.Type == "final" {
+			continue
+		}
+		if r.Type == "geosite" && slices.Contains(r.Values, "cn") {
+			if r.Outbound == "DIRECT" {
+				addRuleSet("geosite-cn")
+				dnsRules = append(dnsRules, map[string]any{
+					"rule_set": []string{"geosite-cn"},
+					"server":   "dns-local",
+				})
+			}
+			break
+		}
+		switch r.Outbound {
+		case "DIRECT":
+			if dr := compileDomainDNSRule(r, "dns-local", nil, addRuleSet); dr != nil {
+				dnsRules = append(dnsRules, dr)
+			}
+		case "REJECT":
+			continue
+		default:
+			if cfg.Base.TUN.Enabled {
+				if dr := compileDomainDNSRule(r, "dns-fakeip", []string{"A", "AAAA"}, addRuleSet); dr != nil {
+					dnsRules = append(dnsRules, dr)
+				}
+			}
+			if dr := compileDomainDNSRule(r, "dns-remote", nil, addRuleSet); dr != nil {
+				dnsRules = append(dnsRules, dr)
+			}
+		}
+	}
+
+	if cfg.Base.TUN.Enabled {
 		dnsRules = append(dnsRules, map[string]any{
 			"query_type": []string{"A", "AAAA"},
 			"server":     "dns-fakeip",
@@ -523,9 +551,6 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 	}
 
 	finalOutbound := "PROXY"
-	allRules := make([]model.RuleConfig, 0, len(scene.ExtraRules)+len(cfg.Rules))
-	allRules = append(allRules, scene.ExtraRules...)
-	allRules = append(allRules, cfg.Rules...)
 	for _, r := range allRules {
 		if r.Type == "final" {
 			finalOutbound = r.Outbound
@@ -996,6 +1021,41 @@ func applyRuleTarget(entry map[string]any, outbound string) map[string]any {
 		entry["outbound"] = outbound
 	}
 	return entry
+}
+
+func compileDomainDNSRule(r model.RuleConfig, server string, queryTypes []string, addRuleSet func(string)) map[string]any {
+	if len(r.Values) == 0 {
+		return nil
+	}
+	entry := map[string]any{"server": server}
+	if len(queryTypes) > 0 {
+		entry["query_type"] = queryTypes
+	}
+	switch r.Type {
+	case "domain_suffix":
+		entry["domain_suffix"] = r.Values
+		return entry
+	case "domain":
+		entry["domain"] = r.Values
+		return entry
+	case "domain_keyword":
+		entry["domain_keyword"] = r.Values
+		return entry
+	case "domain_regex":
+		entry["domain_regex"] = r.Values
+		return entry
+	case "geosite":
+		sets := make([]string, 0, len(r.Values))
+		for _, v := range r.Values {
+			tag := "geosite-" + v
+			addRuleSet(tag)
+			sets = append(sets, tag)
+		}
+		entry["rule_set"] = sets
+		return entry
+	default:
+		return nil
+	}
 }
 
 func compileRule(r model.RuleConfig, addRuleSet func(string)) []map[string]any {

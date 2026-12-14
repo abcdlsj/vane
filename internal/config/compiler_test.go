@@ -322,3 +322,20 @@ func TestDetourChainValidationRejectsCyclesAndUnknownTargets(t *testing.T) {
 		t.Fatalf("expected unknown outbound error, got: %s", joined)
 	}
 }
+
+func TestDNSRulesMirrorProxyPriorityBeforeGeositeCN(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Base.TUN.Enabled = true
+	res := Compile(cfg, "home", "")
+	if !res.Valid {
+		t.Fatalf("compile failed: %v", res.Errors)
+	}
+	gstaticIdx := strings.Index(res.CompiledJSON, `"gstatic.com"`)
+	geositeCNIdx := strings.Index(res.CompiledJSON, `"geosite-cn"`)
+	if gstaticIdx < 0 || geositeCNIdx < 0 {
+		t.Fatalf("expected both gstatic.com and geosite-cn in compiled DNS rules")
+	}
+	if gstaticIdx > geositeCNIdx {
+		t.Fatalf("expected higher-priority proxy domain rule (gstatic.com at %d) to precede geosite-cn (at %d) in DNS rules", gstaticIdx, geositeCNIdx)
+	}
+}

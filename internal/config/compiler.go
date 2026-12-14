@@ -549,10 +549,11 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 			continue
 		}
 		def := map[string]any{
-			"tag":    tag,
-			"type":   "remote",
-			"format": "binary",
-			"url":    rsURL,
+			"tag":             tag,
+			"type":            "remote",
+			"format":          "binary",
+			"url":             rsURL,
+			"download_detour": finalOutbound,
 		}
 		ruleSetDefs = append(ruleSetDefs, def)
 	}

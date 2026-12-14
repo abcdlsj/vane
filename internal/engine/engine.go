@@ -553,7 +553,7 @@ type SingBoxEngine struct {
 	workDir     string
 	clashAddr   string
 	cmd         *exec.Cmd
-	logFile     *os.File
+	logFile     io.Closer
 	procDone    chan error
 	stopCh      chan struct{}
 	cfg         model.VaneConfig
@@ -692,7 +692,7 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 	}
 
 	logPath := filepath.Join(s.workDir, "sing-box.log")
-	lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	lf, err := newRotatingLogWriter(logPath, singBoxLogMaxBytes)
 	if err != nil {
 		return fmt.Errorf("open sing-box log: %w", err)
 	}
@@ -1110,6 +1110,61 @@ func omitTUNInterfaceName(cfgPath string) error {
 		return err
 	}
 	return os.WriteFile(cfgPath, updated, 0o600)
+}
+
+const singBoxLogMaxBytes = 2 * 1024 * 1024 // 2 MiB active + 2 MiB backup (.1)
+
+type rotatingLogWriter struct {
+	mu       sync.Mutex
+	path     string
+	maxBytes int64
+	written  int64
+	f        *os.File
+}
+
+func newRotatingLogWriter(path string, maxBytes int64) (*rotatingLogWriter, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	return &rotatingLogWriter{
+		path:     path,
+		maxBytes: maxBytes,
+		f:        f,
+	}, nil
+}
+
+func (w *rotatingLogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.f == nil {
+		return 0, os.ErrClosed
+	}
+	if w.maxBytes > 0 && w.written+int64(len(p)) > w.maxBytes && w.written > 0 {
+		_ = w.f.Close()
+		_ = os.Rename(w.path, w.path+".1")
+		nf, err := os.OpenFile(w.path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			w.f = nil
+			return 0, err
+		}
+		w.f = nf
+		w.written = 0
+	}
+	n, err := w.f.Write(p)
+	w.written += int64(n)
+	return n, err
+}
+
+func (w *rotatingLogWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.f == nil {
+		return nil
+	}
+	err := w.f.Close()
+	w.f = nil
+	return err
 }
 
 func readLogTail(path string, maxBytes int) string {

@@ -225,6 +225,9 @@ func TestCompiledJSONPassesRealSingBoxCheck(t *testing.T) {
 			if !strings.Contains(res.CompiledJSON, `"rule_set"`) {
 				t.Fatal("expected route.rule_set definitions in compiled JSON")
 			}
+			if !strings.Contains(res.CompiledJSON, `"download_detour"`) {
+				t.Fatal("expected explicit download_detour on remote rule_set entries")
+			}
 
 			path := filepath.Join(t.TempDir(), tc.name+".json")
 			if err := os.WriteFile(path, []byte(res.CompiledJSON), 0o600); err != nil {

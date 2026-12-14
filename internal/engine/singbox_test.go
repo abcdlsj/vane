@@ -128,3 +128,34 @@ func TestStripANSIAndOmitBusyTUNInterfaceName(t *testing.T) {
 		t.Fatalf("expected tun-in to remain, got: %s", string(after))
 	}
 }
+
+func TestRotatingLogWriterCapsSize(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "sing-box.log")
+	w, err := newRotatingLogWriter(p, 64)
+	if err != nil {
+		t.Fatalf("newRotatingLogWriter: %v", err)
+	}
+	defer w.Close()
+
+	chunk := []byte("0123456789abcdef0123456789abcdef\n") // 33 bytes
+	for i := 0; i < 4; i++ {
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatalf("write %d: %v", i, err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	cur, err := os.Stat(p)
+	if err != nil {
+		t.Fatalf("stat active log: %v", err)
+	}
+	bak, err := os.Stat(p + ".1")
+	if err != nil {
+		t.Fatalf("expected rotated backup log: %v", err)
+	}
+	if cur.Size() > 64 || bak.Size() > 64 {
+		t.Fatalf("expected both active (%d) and backup (%d) <= 64 bytes", cur.Size(), bak.Size())
+	}
+}

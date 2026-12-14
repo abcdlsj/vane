@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
 import { ConfigView } from './components/ConfigView'
 import { DoctorView } from './components/DoctorView'
-import { CheckIcon, ChevronDownIcon, RadarIcon, SettingsIcon } from './components/Icons'
+import { CheckIcon, ChevronDownIcon, RadarIcon, RotateCwIcon, SettingsIcon } from './components/Icons'
 import { PopoverView } from './components/PopoverView'
 import { SettingsModal } from './components/SettingsModal'
 import { TopologyCanvas } from './components/TopologyCanvas'
@@ -215,7 +215,7 @@ export const App: React.FC = () => {
 
             {sceneMenuOpen && (
               <div
-                className="absolute left-0 top-full mt-1.5 w-[164px] rounded-xl border border-[var(--line-strong)] bg-[var(--bg-surface)] p-1 z-30"
+                className="absolute left-0 top-full mt-1.5 w-[164px] rounded-xl border border-[var(--line-strong)] bg-[var(--bg-surface)] p-1 z-30 vane-menu-in"
                 style={{ boxShadow: '0 12px 32px rgba(0,0,0,0.12)' }}
               >
                 <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.07em] text-[var(--fg-3)]">
@@ -275,30 +275,38 @@ export const App: React.FC = () => {
           })}
         </nav>
 
-        {/* Right: Live RTT Status Pill + Trace Cmd+K + Settings */}
+        {/* Right: Live RTT Status Pill + Trace + Settings */}
         <div className="flex items-center gap-2 shrink-0 no-drag">
           <button
             type="button"
             disabled={benching}
             onClick={() => void handleBenchAll()}
             title={t(lang, 'testAllBtn')}
-            className="h-[26px] px-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--line-strong)] inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors disabled:opacity-60"
+            className="h-[26px] min-w-[74px] px-2.5 rounded-full bg-[var(--bg-surface)] border border-[var(--line-strong)] inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-[var(--fg)] hover:bg-[var(--bg-hover)] active:scale-[0.97] cursor-pointer transition-all"
           >
-            <span
-              className="w-[6px] h-[6px] rounded-full shrink-0"
-              style={{
-                background: headerLedColor,
-                boxShadow:
-                  headerLedColor === 'var(--ok)' ? '0 0 0 2.5px rgba(16,185,129,0.16)' : 'none',
-              }}
-            />
-            <span className="mono">{benching ? '…' : headerRtt}</span>
+            {benching ? (
+              <RotateCwIcon size={11} strokeWidth={2.2} className="text-[var(--ok)] animate-spin shrink-0" />
+            ) : (
+              <span className="relative inline-flex items-center justify-center w-[6px] h-[6px] shrink-0">
+                <span
+                  className="w-[6px] h-[6px] rounded-full"
+                  style={{
+                    background: headerLedColor,
+                    boxShadow:
+                      headerLedColor === 'var(--ok)' ? '0 0 0 2.5px rgba(16,185,129,0.16)' : 'none',
+                  }}
+                />
+              </span>
+            )}
+            <span className={`mono transition-opacity ${benching ? 'opacity-65' : 'opacity-100'}`}>
+              {headerRtt}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => openQuickTrace()}
-            className="h-[26px] px-2.5 rounded-[7px] bg-[var(--bg-sidebar)] border border-[var(--line)] inline-flex items-center gap-1.5 text-[11.5px] text-[var(--fg-2)] hover:text-[var(--fg)] hover:border-[var(--line-strong)] cursor-pointer transition-colors"
+            className="h-[26px] px-2.5 rounded-[7px] bg-[var(--bg-sidebar)] border border-[var(--line)] inline-flex items-center gap-1.5 text-[11.5px] text-[var(--fg-2)] hover:text-[var(--fg)] hover:border-[var(--line-strong)] active:scale-[0.97] cursor-pointer transition-all"
           >
             <RadarIcon size={12} strokeWidth={1.9} className="shrink-0" />
             <span>{t(lang, 'traceBtn')}</span>
@@ -309,7 +317,7 @@ export const App: React.FC = () => {
             title={t(lang, 'settings')}
             aria-label={t(lang, 'settings')}
             onClick={() => setSettingsOpen(true)}
-            className="w-[26px] h-[26px] rounded-[7px] inline-flex items-center justify-center text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+            className="w-[26px] h-[26px] rounded-[7px] inline-flex items-center justify-center text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] active:scale-[0.95] cursor-pointer transition-all"
           >
             <SettingsIcon size={14} strokeWidth={1.8} />
           </button>

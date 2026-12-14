@@ -211,3 +211,15 @@ export interface UIPreferences {
   language: 'en' | 'zh'
   menu_bar?: 'icon' | 'speed' | 'latency'
 }
+
+export interface UpdateStatus {
+  current: string
+  latest?: string
+  available: boolean
+  state: 'idle' | 'checking' | 'available' | 'downloading' | 'verifying' | 'ready_to_restart' | 'installing' | 'error'
+  progress: number
+  can_apply: boolean
+  release_url?: string
+  notes?: string
+  error?: string
+}

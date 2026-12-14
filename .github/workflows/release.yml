@@ -161,6 +161,71 @@ jobs:
           EOF
           } > NOTES.md
           cat NOTES.md
+      - name: Generate signed update manifest
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.check-version.outputs.version }}
+          TAG: ${{ needs.check-version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${UPDATE_SIGNING_KEY:-}" ]]; then
+            echo "::notice::UPDATE_SIGNING_KEY secret not set; skipping latest.json manifest generation."
+            exit 0
+          fi
+          python3 -B scripts/generate-update-manifest.py \
+            --app vane \
+            --repo "${GITHUB_REPOSITORY}" \
+            --tag "${TAG}" \
+            --version "${VERSION}" \
+            --bundle-id "com.abcdlsj.vane" \
+            --bundle-name "Vane.app" \
+            --min-os "13.0" \
+            --notes-file NOTES.md \
+            --out-dir artifacts \
+            --asset "darwin-aarch64=artifacts/Vane_v${VERSION}_macos_arm64.app.zip" \
+            --asset "darwin-x86_64=artifacts/Vane_v${VERSION}_macos_x64.app.zip"
+      - name: Generate Homebrew cask
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          DMG_ARM="artifacts/Vane_v${VERSION}_macos_arm64.dmg"
+          DMG_X64="artifacts/Vane_v${VERSION}_macos_x64.dmg"
+          [[ -f "$DMG_ARM" && -f "$DMG_X64" ]] || { echo "::error::missing dmg artifacts"; ls -la artifacts; exit 1; }
+          SHA_ARM="$(sha256sum "$DMG_ARM" | awk '{print $1}')"
+          SHA_X64="$(sha256sum "$DMG_X64" | awk '{print $1}')"
+          cat > artifacts/vane.rb <<EOF
+          # typed: strict
+          # frozen_string_literal: true
+
+          cask "vane" do
+            arch arm: "arm64", intel: "x64"
+
+            version "${VERSION}"
+            sha256 arm:   "${SHA_ARM}",
+                   intel: "${SHA_X64}"
+
+            url "https://github.com/abcdlsj/vane/releases/download/v#{version}/Vane_v#{version}_macos_#{arch}.dmg"
+            name "Vane"
+            desc "Calm, observable network routing console powered by sing-box"
+            homepage "https://github.com/abcdlsj/vane"
+
+            depends_on macos: ">= :ventura"
+
+            app "Vane.app"
+
+            zap trash: [
+              "~/Library/Application Support/vane",
+              "~/Library/Caches/Vane",
+              "~/Library/HTTPStorages/com.abcdlsj.vane",
+              "~/Library/Preferences/com.abcdlsj.vane.plist",
+              "~/Library/Saved Application State/com.abcdlsj.vane.savedState",
+              "~/Library/WebKit/com.abcdlsj.vane",
+            ]
+          end
+          EOF
+          cat artifacts/vane.rb
+          command -v ruby >/dev/null && ruby -c artifacts/vane.rb
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -168,11 +233,18 @@ jobs:
           VERSION: ${{ needs.check-version.outputs.version }}
         run: |
           set -euo pipefail
+          ASSETS=(
+            "artifacts/Vane_v${VERSION}_macos_arm64.dmg"
+            "artifacts/Vane_v${VERSION}_macos_arm64.app.zip"
+            "artifacts/Vane_v${VERSION}_macos_x64.dmg"
+            "artifacts/Vane_v${VERSION}_macos_x64.app.zip"
+            "artifacts/SHA256SUMS.txt"
+            "artifacts/vane.rb"
+          )
+          if [[ -f "artifacts/latest.json" && -f "artifacts/latest.json.sig" ]]; then
+            ASSETS+=("artifacts/latest.json" "artifacts/latest.json.sig")
+          fi
           gh release create "${TAG}" \
             --title "Vane ${VERSION}" \
             --notes-file NOTES.md \
-            artifacts/Vane_v"${VERSION}"_macos_arm64.dmg \
-            artifacts/Vane_v"${VERSION}"_macos_arm64.app.zip \
-            artifacts/Vane_v"${VERSION}"_macos_x64.dmg \
-            artifacts/Vane_v"${VERSION}"_macos_x64.app.zip \
-            artifacts/SHA256SUMS.txt
+            "${ASSETS[@]}"

@@ -48,7 +48,7 @@ const EN = {
   overlap: 'Overlap',
 
   // Traffic
-  trafficTitle: 'Traffic',
+  trafficTitle: 'Connections',
   filterPlaceholder: 'Filter host, rule, group, or exit…',
   allGroups: 'All',
   host: 'Host',
@@ -58,6 +58,17 @@ const EN = {
   volume: 'Volume',
   upload: 'Upload',
   download: 'Download',
+  activeUnit: 'active',
+  emptyConnsTitle: 'No active connections',
+  emptyConnsStandby: 'System Proxy and TUN are currently off. Enable either in Topology to route traffic through Vane.',
+  emptyConnsListening: 'Listening for outbound connections through sing-box…',
+  emptyConnsFiltered: 'No connections match your current filter.',
+  softwareUpdate: 'Updates',
+  checkForUpdates: 'Check for Updates',
+  checkingUpdates: 'Checking…',
+  upToDate: 'Up to date',
+  downloadUpdate: 'Download',
+  restartToUpdate: 'Restart to Update',
 
   // Config
   configTitle: 'Configuration',
@@ -155,7 +166,7 @@ const ZH: Record<keyof typeof EN, string> = {
   isolated: '已隔离',
   overlap: '网段冲突',
 
-  trafficTitle: '实时流量',
+  trafficTitle: '实时连接',
   filterPlaceholder: '筛选域名、规则、分组或出口…',
   allGroups: '全部',
   host: '目标主机',
@@ -165,6 +176,17 @@ const ZH: Record<keyof typeof EN, string> = {
   volume: '流量',
   upload: '上行',
   download: '下行',
+  activeUnit: '活跃',
+  emptyConnsTitle: '暂无活跃连接',
+  emptyConnsStandby: '当前系统代理与 TUN 均未开启，可在「拓扑」页底部胶囊中开启以接管流量。',
+  emptyConnsListening: '正在监听经由 sing-box 的出站连接…',
+  emptyConnsFiltered: '当前筛选条件下暂无匹配连接。',
+  softwareUpdate: '软件更新',
+  checkForUpdates: '检查更新',
+  checkingUpdates: '检查中…',
+  upToDate: '已是最新',
+  downloadUpdate: '下载更新',
+  restartToUpdate: '重启并更新',
 
   configTitle: '声明式配置',
   tabYaml: 'YAML',

@@ -73,7 +73,7 @@ export const TraceModal: React.FC<Props> = ({ open, initialDomain, lang, onClose
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[520px] rounded-2xl border border-[var(--line-strong)] bg-[var(--bg-surface)] overflow-hidden"
+        className="w-full max-w-[520px] rounded-2xl border border-[var(--line-strong)] bg-[var(--bg-surface)] overflow-hidden vane-modal-in"
         style={{ boxShadow: '0 24px 64px rgba(0,0,0,0.18), 0 4px 16px rgba(0,0,0,0.06)' }}
         onClick={(e) => e.stopPropagation()}
       >

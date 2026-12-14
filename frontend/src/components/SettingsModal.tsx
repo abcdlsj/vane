@@ -1,7 +1,8 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { api } from '../api'
 import { type Lang, t } from '../i18n'
-import type { UIPreferences } from '../types'
-import { MoonIcon, SunIcon, SunMoonIcon, XIcon } from './Icons'
+import type { UIPreferences, UpdateStatus } from '../types'
+import { MoonIcon, RotateCwIcon, SunIcon, SunMoonIcon, XIcon } from './Icons'
 
 interface Props {
   open: boolean
@@ -24,8 +25,64 @@ export const SettingsModal: React.FC<Props> = ({
   onToggleTUN,
   onToggleSystemProxy,
 }) => {
+  const [upd, setUpd] = useState<UpdateStatus | null>(null)
+  const [checkedOnce, setCheckedOnce] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    const load = () => {
+      api
+        .updateStatus()
+        .then((s) => {
+          if (alive) setUpd(s)
+        })
+        .catch(() => {})
+    }
+    load()
+    const timer = window.setInterval(load, 1500)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [open])
+
   if (!open) return null
   const lang: Lang = prefs.language
+
+  const handleCheckUpdate = async () => {
+    setCheckedOnce(true)
+    try {
+      const s = await api.updateCheck()
+      setUpd(s)
+    } catch (e) {
+      setUpd((prev) => ({
+        current: prev?.current || '0.1.0',
+        available: false,
+        state: 'error',
+        progress: 0,
+        can_apply: false,
+        error: String(e),
+      }))
+    }
+  }
+
+  const handleApplyUpdate = async () => {
+    try {
+      const s = await api.updateApply()
+      setUpd(s)
+    } catch (e) {
+      setUpd((prev) => (prev ? { ...prev, error: String(e) } : prev))
+    }
+  }
+
+  const handleRestartUpdate = async () => {
+    try {
+      await api.updateRestart()
+    } catch (e) {
+      setUpd((prev) => (prev ? { ...prev, error: String(e) } : prev))
+    }
+  }
 
   const segBtn = (active: boolean) => ({
     background: active ? 'var(--bg-active)' : 'transparent',
@@ -51,7 +108,7 @@ export const SettingsModal: React.FC<Props> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[420px] rounded-2xl bg-[var(--bg-canvas)] border border-[var(--line-strong)] shadow-2xl overflow-hidden"
+        className="w-full max-w-[420px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--line-strong)] shadow-2xl overflow-hidden vane-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-[var(--line)] flex items-center justify-between">
@@ -190,7 +247,7 @@ export const SettingsModal: React.FC<Props> = ({
           </div>
 
           {/* TUN Mode */}
-          <div className="py-3.5 last:pb-0 flex items-center justify-between gap-4">
+          <div className="py-3.5 flex items-center justify-between gap-4">
             <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'tunSetting')}</span>
             <button
               type="button"
@@ -203,6 +260,63 @@ export const SettingsModal: React.FC<Props> = ({
                 style={{ transform: tunEnabled ? 'translateX(21px)' : 'translateX(3px)' }}
               />
             </button>
+          </div>
+
+          {/* Software Updates */}
+          <div className="py-3.5 last:pb-0 space-y-1.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'softwareUpdate')}</span>
+                <span className="ml-2 mono text-[11px] text-[var(--fg-3)]">
+                  v{upd?.current || '0.1.0'}
+                </span>
+              </div>
+
+              {upd?.state === 'ready_to_restart' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleRestartUpdate()}
+                  className="h-7 px-3 rounded-lg text-[12px] font-medium bg-[var(--fg)] text-[var(--bg-surface)] hover:opacity-90 active:scale-[0.97] cursor-pointer transition-all"
+                >
+                  {t(lang, 'restartToUpdate')}
+                </button>
+              ) : upd?.state === 'available' && upd.can_apply ? (
+                <button
+                  type="button"
+                  onClick={() => void handleApplyUpdate()}
+                  className="h-7 px-3 rounded-lg text-[12px] font-medium bg-[var(--fg)] text-[var(--bg-surface)] hover:opacity-90 active:scale-[0.97] cursor-pointer transition-all"
+                >
+                  {t(lang, 'downloadUpdate')} v{upd.latest}
+                </button>
+              ) : upd?.state === 'downloading' || upd?.state === 'verifying' ? (
+                <span className="mono text-[11.5px] text-[var(--fg-2)]">
+                  {upd.state === 'verifying' ? 'Verifying…' : `${upd.progress}%`}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={upd?.state === 'checking'}
+                  onClick={() => void handleCheckUpdate()}
+                  className="h-7 px-2.5 rounded-lg text-[12px] font-medium border border-[var(--line-strong)] bg-[var(--bg-sidebar)] text-[var(--fg)] hover:bg-[var(--bg-hover)] active:scale-[0.97] inline-flex items-center gap-1.5 cursor-pointer transition-all disabled:opacity-60"
+                >
+                  {upd?.state === 'checking' && (
+                    <RotateCwIcon size={11.5} strokeWidth={2} className="animate-spin" />
+                  )}
+                  <span>
+                    {upd?.state === 'checking'
+                      ? t(lang, 'checkingUpdates')
+                      : checkedOnce && !upd?.available && !upd?.error
+                        ? t(lang, 'upToDate')
+                        : t(lang, 'checkForUpdates')}
+                  </span>
+                </button>
+              )}
+            </div>
+            {upd?.error && (
+              <div className="text-[11px] mono text-[var(--fg-3)] truncate" title={upd.error}>
+                {upd.error}
+              </div>
+            )}
           </div>
         </div>
       </div>

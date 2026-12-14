@@ -35,9 +35,20 @@ mkdir -p "${OUT_DIR}"
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
 
-(cd "${ROOT}" && CGO_ENABLED=1 GOOS=darwin GOARCH="${ARCH}" MACOSX_DEPLOYMENT_TARGET=13.0 \
+(cd "${ROOT}" && CGO_ENABLED=1 GOOS=darwin GOARCH="${ARCH}" \
+  MACOSX_DEPLOYMENT_TARGET=13.0 \
+  CGO_CFLAGS="-mmacosx-version-min=13.0" \
+  CGO_LDFLAGS="-mmacosx-version-min=13.0" \
   go build -tags production -trimpath -ldflags="${LDFLAGS}" \
   -o "${APP_BUNDLE}/Contents/MacOS/Vane" ./cmd/desktop)
+
+if command -v vtool >/dev/null 2>&1; then
+  MINOS="$(vtool -show-build "${APP_BUNDLE}/Contents/MacOS/Vane" 2>/dev/null | awk '/minos/{print $2; exit}')"
+  if [[ -n "${MINOS}" && "${MINOS}" != "13.0" ]]; then
+    echo "==> Error: Vane binary minos is ${MINOS}, expected 13.0 (check CGO_CFLAGS/CGO_LDFLAGS)" >&2
+    exit 1
+  fi
+fi
 
 if [[ -f "${ROOT}/build/darwin/icon.icns" ]]; then
   cp "${ROOT}/build/darwin/icon.icns" "${APP_BUNDLE}/Contents/Resources/icon.icns"

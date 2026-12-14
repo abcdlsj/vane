@@ -646,7 +646,7 @@ export const TopologyCanvas: React.FC<Props> = ({
 
       {/* Right On-Demand Slide-Over Inspector Drawer */}
       {inspectId && (
-        <aside className="w-[276px] h-full shrink-0 border-l border-[var(--line)] bg-[var(--bg-drawer)] backdrop-blur-xl flex flex-col z-10 overflow-hidden">
+        <aside className="w-[276px] h-full shrink-0 border-l border-[var(--line)] bg-[var(--bg-drawer)] backdrop-blur-xl flex flex-col z-10 overflow-hidden vane-drawer-in">
           {/* Drawer Header */}
           <div className="px-[18px] py-4 border-b border-[var(--line)] flex items-center justify-between gap-2 shrink-0">
             <div className="min-w-0">

@@ -14,14 +14,18 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
+	"os/signal"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/abcdlsj/vane/frontend"
 	"github.com/abcdlsj/vane/internal/daemon"
 	"github.com/abcdlsj/vane/internal/ipc"
+	"github.com/abcdlsj/vane/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -172,11 +176,47 @@ func main() {
 			log.Printf("started embedded vaned on %s", daemonEndpoint)
 		}
 	}
-	defer func() {
-		if embedded != nil {
-			_ = embedded.Stop()
+	var stopEmbeddedOnce sync.Once
+	stopEmbedded := func() {
+		stopEmbeddedOnce.Do(func() {
+			cancel()
+			if embedded != nil {
+				_ = embedded.Stop()
+			}
+		})
+	}
+	defer stopEmbedded()
+
+	// Guarantee clean sing-box teardown on SIGINT/SIGTERM so no orphan process remains.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		select {
+		case <-sigCh:
+			stopEmbedded()
+			os.Exit(0)
+		case <-ctx.Done():
 		}
 	}()
+
+	var (
+		appRef *application.App
+		upd    *updater.Manager
+	)
+	upd = updater.New(updater.Config{
+		CurrentVersion: version,
+		DataDir:        dataDir,
+		EnableApply:    !demoMode && serveHTTP == "",
+		OnQuit: func() {
+			stopEmbedded()
+			if appRef != nil {
+				appRef.Quit()
+			}
+		},
+	})
+	if !demoMode && serveHTTP == "" {
+		upd.Start(ctx)
+	}
 
 	distFS, err := fs.Sub(frontend.Dist, "dist")
 	if err != nil {
@@ -223,6 +263,32 @@ func main() {
 			r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
 			apiHandler.ServeHTTP(w, r2)
 			return
+		case r.URL.Path == "/api/updater/status" && r.Method == http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(upd.Status())
+			return
+		case r.URL.Path == "/api/updater/check" && r.Method == http.MethodPost:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(upd.CheckManual(r.Context()))
+			return
+		case r.URL.Path == "/api/updater/apply" && r.Method == http.MethodPost:
+			w.Header().Set("Content-Type", "application/json")
+			if err := upd.Apply(); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(upd.Status())
+			return
+		case r.URL.Path == "/api/updater/restart" && r.Method == http.MethodPost:
+			w.Header().Set("Content-Type", "application/json")
+			if err := upd.CommitRestart(nil); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(upd.Status())
+			return
 		case r.URL.Path == "/api/window/ready" && r.Method == http.MethodPost:
 			if mainWin != nil {
 				revealMain()
@@ -260,17 +326,28 @@ func main() {
 		return
 	}
 
-	app := application.New(application.Options{
+	appOpts := application.Options{
 		Name:        "Vane",
 		Description: "Calm, observable network routing console powered by sing-box",
 		Assets: application.AssetOptions{
 			Handler:        rootHandler,
 			DisableLogging: true,
 		},
+		OnShutdown: stopEmbedded,
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
-	})
+	}
+	if !demoMode {
+		appOpts.SingleInstance = &application.SingleInstanceOptions{
+			UniqueID: "com.abcdlsj.vane",
+			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
+				openMainWindow("")
+			},
+		}
+	}
+	app := application.New(appOpts)
+	appRef = app
 
 	bgColor := application.NewRGB(0xFF, 0xFF, 0xFF)
 	if embedded != nil && embedded.GetPreferences().Theme == "dark" {
@@ -357,8 +434,13 @@ func main() {
 			}()
 		}
 	})
+	menu.Add("Check for Updates…").OnClick(func(*application.Context) {
+		go upd.CheckManual(ctx)
+		openMainWindow("")
+	})
 	menu.AddSeparator()
 	menu.Add("Quit Vane").OnClick(func(*application.Context) {
+		stopEmbedded()
 		app.Quit()
 	})
 	tr.SetMenu(menu)

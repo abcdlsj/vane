@@ -8,6 +8,7 @@ import type {
   TopologySnapshot,
   TraceResult,
   UIPreferences,
+  UpdateStatus,
   ValidateResult,
 } from './types'
 
@@ -77,6 +78,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ height }),
     }).catch(() => {}),
+  updateStatus: () => request<UpdateStatus>('/updater/status'),
+  updateCheck: () => request<UpdateStatus>('/updater/check', { method: 'POST' }),
+  updateApply: () => request<UpdateStatus>('/updater/apply', { method: 'POST' }),
+  updateRestart: () => request<UpdateStatus>('/updater/restart', { method: 'POST' }),
 }
 
 export function formatBytesPerSec(bps: number): string {

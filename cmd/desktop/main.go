@@ -138,6 +138,7 @@ func main() {
 				} else {
 					tr.SetIcon(img)
 				}
+				fixMenuBarIconAspect()
 				tr.SetLabel("")
 			}
 			switch mode {
@@ -660,6 +661,9 @@ func main() {
 		}
 	}()
 
+	app.Event.OnApplicationEvent(events.Mac.ApplicationDidFinishLaunching, func(*application.ApplicationEvent) {
+		go updateTrayLabel()
+	})
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
 		showAndActivateWindow(mainWin, ensureWebView, 120*time.Millisecond)
 	})

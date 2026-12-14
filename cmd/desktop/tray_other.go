@@ -13,3 +13,5 @@ const (
 func renderMenuBarIconPNG(baseIconPNG []byte, _, _ bool, _ trayDisplayMode, _, _ string) ([]byte, bool) {
 	return baseIconPNG, true
 }
+
+func fixMenuBarIconAspect() {}

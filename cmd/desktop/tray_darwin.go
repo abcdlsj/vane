@@ -385,6 +385,50 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 		return buf;
 	}
 }
+
+static NSStatusBarButton *vaneFindStatusBarButton(NSView *view) {
+	if (!view) return nil;
+	if ([view isKindOfClass:[NSStatusBarButton class]]) {
+		return (NSStatusBarButton *)view;
+	}
+	for (NSView *sub in [view subviews]) {
+		NSStatusBarButton *found = vaneFindStatusBarButton(sub);
+		if (found) return found;
+	}
+	return nil;
+}
+
+// Wails v3's systemTraySetIcon forces [image setSize:NSMakeSize(thickness, thickness)] (square 22x22pt),
+// squishing wide speed/latency menu bar canvases horizontally. Restore the true aspect-preserving point
+// size right after Wails's main-queue dispatch so NSStatusBarButton expands cleanly to the rendered width.
+static void vaneFixTrayButtonImageAspect(void) {
+	dispatch_async(dispatch_get_main_queue(), ^{
+		CGFloat thickness = [[NSStatusBar systemStatusBar] thickness];
+		if (thickness <= 0) thickness = 22.0;
+		for (NSWindow *win in [NSApp windows]) {
+			NSStatusBarButton *btn = vaneFindStatusBarButton([win contentView]);
+			if (!btn) continue;
+			NSImage *img = btn.image;
+			if (!img) continue;
+			NSImageRep *rep = [[img representations] firstObject];
+			if (!rep || rep.pixelsWide <= 0 || rep.pixelsHigh <= 0) continue;
+			CGFloat ptW = round(thickness * ((CGFloat)rep.pixelsWide / (CGFloat)rep.pixelsHigh) * 2.0) * 0.5;
+			NSSize target = NSMakeSize(ptW, thickness);
+			if (!NSEqualSizes(img.size, target)) {
+				NSImage *resized = [img copy];
+				[resized setSize:target];
+				for (NSImageRep *r in [resized representations]) {
+					[r setSize:target];
+				}
+				btn.imageScaling = NSImageScaleNone;
+				btn.image = resized;
+				[resized release];
+				[btn invalidateIntrinsicContentSize];
+				[btn setNeedsDisplay:YES];
+			}
+		}
+	});
+}
 */
 import "C"
 
@@ -431,4 +475,8 @@ func renderMenuBarIconPNGWithAppearance(baseIconPNG []byte, sysProxyOn, tunOn bo
 	}
 	defer C.free(unsafe.Pointer(buf))
 	return C.GoBytes(unsafe.Pointer(buf), outLen), isTpl != 0
+}
+
+func fixMenuBarIconAspect() {
+	C.vaneFixTrayButtonImageAspect()
 }

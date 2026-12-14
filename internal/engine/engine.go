@@ -672,6 +672,7 @@ func (s *SingBoxEngine) stopLocked() {
 		_ = s.logFile.Close()
 		s.logFile = nil
 	}
+	restoreTUNDNS(s.workDir)
 }
 
 func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, cfgPath string) error {
@@ -683,11 +684,16 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 	// own sing-box, wait briefly for kernel teardown and then fall back to
 	// kernel auto-allocation (omitting interface_name) so sing-box doesn't
 	// crash with "configure tun interface: Connect: resource busy".
+	var dhcpDNS *capturedDHCPDNS
 	if runtime.GOOS == "darwin" && cfg.Base.TUN.Enabled {
 		if iface := strings.TrimSpace(cfg.Base.TUN.InterfaceName); iface != "" {
 			if waitInterfaceBusy(iface, 400*time.Millisecond) {
 				_ = omitTUNInterfaceName(cfgPath)
 			}
+		}
+		dhcpDNS = captureTUNDNS(s.workDir, cfg.Base.TUN.Inet4Address)
+		if dhcpDNS != nil {
+			_ = injectDHCPDNSIntoSingBoxJSON(cfgPath, dhcpDNS)
 		}
 	}
 
@@ -768,6 +774,9 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 	s.procDone = procDone
 	s.cfg = cfg
 	s.clashAddr = clashAddr
+	if dhcpDNS != nil {
+		applyTUNDNS(dhcpDNS)
+	}
 
 	for _, g := range cfg.Groups {
 		if _, ok := s.selections[g.Tag]; !ok {

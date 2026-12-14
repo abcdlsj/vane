@@ -362,7 +362,6 @@ type EventRecord struct {
 
 type UIPreferences struct {
 	Theme    string `json:"theme"`              // system | light | dark
-	Font     string `json:"font"`               // geist
 	Language string `json:"language"`           // en | zh
 	MenuBar  string `json:"menu_bar,omitempty"` // icon | speed | latency
 }

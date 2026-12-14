@@ -1,37 +1,10 @@
 @import "tailwindcss";
 @import "@fontsource-variable/geist";
-@import "@fontsource-variable/geist-mono";
-@import "@fontsource-variable/inter";
 @import "@fontsource-variable/jetbrains-mono";
-@import "@fontsource/ibm-plex-sans/400.css";
-@import "@fontsource/ibm-plex-sans/500.css";
-@import "@fontsource/ibm-plex-sans/600.css";
-@import "@fontsource/ibm-plex-mono/400.css";
-@import "@fontsource/ibm-plex-mono/500.css";
-@import "@fontsource/ibm-plex-mono/600.css";
-
-:root,
-[data-font="geist"] {
-  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
-  --font-mono: "Geist Mono Variable", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
-}
-
-[data-font="inter"] {
-  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
-  --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, monospace;
-}
-
-[data-font="system"] {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", sans-serif;
-  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
-}
-
-[data-font="ibm"] {
-  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-  --font-mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace;
-}
 
 :root {
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
 
   /* 95% Monochrome Spatial Canvas Palette (Light) */
   --bg-canvas: #FAFAFA;

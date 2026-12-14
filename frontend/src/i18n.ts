@@ -105,7 +105,6 @@ const EN = {
   // Settings
   settingsTitle: 'Preferences',
   appearance: 'Appearance',
-  typography: 'Typography',
   themeSystem: 'System',
   themeLight: 'Light',
   themeDark: 'Dark',
@@ -231,7 +230,6 @@ const ZH: Record<keyof typeof EN, string> = {
 
   settingsTitle: '偏好设置',
   appearance: '外观主题',
-  typography: '字体搭配',
   themeSystem: '系统',
   themeLight: '浅色',
   themeDark: '深色',

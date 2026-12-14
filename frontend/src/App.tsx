@@ -28,7 +28,6 @@ export const App: React.FC = () => {
   ])
   const [prefs, setPrefs] = useState<UIPreferences>({
     theme: 'system',
-    font: 'geist',
     language: 'en',
     menu_bar: 'icon',
   })
@@ -88,11 +87,6 @@ export const App: React.FC = () => {
     mq.addEventListener('change', apply)
     return () => mq.removeEventListener('change', apply)
   }, [prefs.theme])
-
-  // Apply selected typography pairing to document root immediately
-  useEffect(() => {
-    document.documentElement.dataset.font = prefs.font || 'geist'
-  }, [prefs.font])
 
   // Listen for hash tab switches triggered by Popover
   useEffect(() => {

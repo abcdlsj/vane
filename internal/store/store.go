@@ -222,7 +222,6 @@ func (s *Store) ListEvents(limit int, kind string) ([]model.EventRecord, error) 
 func (s *Store) GetPreferences() model.UIPreferences {
 	prefs := model.UIPreferences{
 		Theme:    "system",
-		Font:     "geist",
 		Language: "en",
 		MenuBar:  "icon",
 	}
@@ -237,8 +236,6 @@ func (s *Store) GetPreferences() model.UIPreferences {
 			switch k {
 			case "theme":
 				prefs.Theme = v
-			case "font":
-				prefs.Font = v
 			case "language":
 				prefs.Language = v
 			case "menu_bar":
@@ -252,7 +249,6 @@ func (s *Store) GetPreferences() model.UIPreferences {
 func (s *Store) SavePreferences(p model.UIPreferences) error {
 	pairs := map[string]string{
 		"theme":    p.Theme,
-		"font":     p.Font,
 		"language": p.Language,
 		"menu_bar": p.MenuBar,
 	}

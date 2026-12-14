@@ -214,7 +214,6 @@ export interface EventRecord {
 
 export interface UIPreferences {
   theme: 'system' | 'light' | 'dark'
-  font: 'geist' | 'inter' | 'system' | 'ibm'
   language: 'en' | 'zh'
   menu_bar?: 'icon' | 'speed' | 'latency'
 }

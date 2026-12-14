@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -247,10 +249,20 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 	}
 	selections := d.eng.GroupSelections()
 	nodes := d.eng.NodeStatuses()
-	nodeMap := map[string]model.NodeStatus{}
-	for _, n := range nodes {
-		nodeMap[n.Tag] = n
+	detourByTag := make(map[string]string, len(cfg.Nodes))
+	for _, nc := range cfg.Nodes {
+		if nc.Detour != "" {
+			detourByTag[nc.Tag] = nc.Detour
+		}
 	}
+	nodeMap := map[string]model.NodeStatus{}
+	for i := range nodes {
+		if dt, ok := detourByTag[nodes[i].Tag]; ok {
+			nodes[i].Detour = dt
+		}
+		nodeMap[nodes[i].Tag] = nodes[i]
+	}
+	lanes := buildLaneStatuses(cfg, sceneID)
 
 	groups := make([]model.GroupStatus, 0, len(cfg.Groups))
 	for _, g := range cfg.Groups {
@@ -317,6 +329,7 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 		ActiveConns:   conns,
 		Interfaces:    ifaces,
 		Tunnels:       tunnels,
+		Lanes:         lanes,
 		Groups:        groups,
 		Nodes:         nodes,
 		RecentFlows:   d.eng.RecentFlows(),
@@ -878,4 +891,56 @@ func demoNetworkState() ([]model.InterfaceInfo, []model.CoexistTunnel) {
 		},
 	}
 	return ifaces, tunnels
+}
+
+func buildLaneStatuses(cfg model.VaneConfig, sceneID string) []model.LaneStatus {
+	var extraRules []model.RuleConfig
+	for _, sc := range cfg.Scenes {
+		if sc.ID == sceneID {
+			extraRules = sc.ExtraRules
+			break
+		}
+	}
+
+	var order []string
+	byKey := map[string]*model.LaneStatus{}
+	addRule := func(r model.RuleConfig, sceneOnly bool) {
+		if r.Type == "final" {
+			return
+		}
+		name := strings.TrimSpace(r.Lane)
+		if name == "" {
+			name = r.Outbound
+		}
+		key := name + "\x00" + r.Outbound
+		ls, ok := byKey[key]
+		if !ok {
+			ls = &model.LaneStatus{
+				Name:      name,
+				Outbound:  r.Outbound,
+				SceneOnly: sceneOnly,
+			}
+			byKey[key] = ls
+			order = append(order, key)
+		} else if !sceneOnly {
+			ls.SceneOnly = false
+		}
+		ls.RuleCount++
+		if r.Type != "" && !slices.Contains(ls.Matchers, r.Type) {
+			ls.Matchers = append(ls.Matchers, r.Type)
+		}
+	}
+
+	for _, r := range extraRules {
+		addRule(r, true)
+	}
+	for _, r := range cfg.Rules {
+		addRule(r, false)
+	}
+
+	out := make([]model.LaneStatus, 0, len(order))
+	for _, k := range order {
+		out = append(out, *byKey[k])
+	}
+	return out
 }

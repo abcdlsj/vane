@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/abcdlsj/vane/internal/model"
 )
 
 func TestDefaultConfigCompilesValidSingBoxJSON(t *testing.T) {
@@ -238,5 +240,85 @@ func TestCompiledJSONPassesRealSingBoxCheck(t *testing.T) {
 				t.Fatalf("sing-box check failed: %v\noutput:\n%s\njson:\n%s", err, string(out), res.CompiledJSON)
 			}
 		})
+	}
+}
+
+func TestComplexTopologyPhase1CompileAndCheck(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Base.TUN.Enabled = true
+	// Add a residential SOCKS5 landing node chained via relay-hk
+	cfg.Nodes = append(cfg.Nodes, model.NodeConfig{
+		Tag:        "us-res-1",
+		Type:       "socks",
+		Server:     "203.0.113.55",
+		ServerPort: 1080,
+		Region:     "US",
+		Username:   "user",
+		Password:   "pass",
+		Detour:     cfg.Nodes[0].Tag,
+	})
+	cfg.Groups = append(cfg.Groups, model.GroupConfig{
+		Tag:       "AI-FAST",
+		Type:      "urltest",
+		Outbounds: []string{"us-res-1", cfg.Nodes[0].Tag},
+		Tolerance: 80,
+	})
+	cfg.Scenes[0].CoexistPresets = []string{"tailscale", "wireguard"}
+	cfg.Scenes[0].ExtraRules = []model.RuleConfig{
+		{Type: "process_name", Values: []string{"Claude", "Cursor"}, Outbound: "AI-FAST", Lane: "AI"},
+		{Type: "port", Values: []string{"22"}, Outbound: "DIRECT", Lane: "Dev"},
+		{Type: "domain_suffix", Values: []string{"ads.example.com"}, Outbound: "REJECT", Lane: "Block"},
+	}
+
+	res := Compile(cfg, cfg.Scenes[0].ID, "")
+	if !res.Valid {
+		t.Fatalf("expected valid complex topology, got errors: %v", res.Errors)
+	}
+	for _, want := range []string{
+		`"type": "socks"`,
+		`"detour": "` + cfg.Nodes[0].Tag + `"`,
+		`"tolerance": 80`,
+		`"process_name"`,
+		`"action": "reject"`,
+		`"10.0.0.0/8"`,
+		`"ts.net"`,
+	} {
+		if !strings.Contains(res.CompiledJSON, want) {
+			t.Fatalf("expected compiled JSON to contain %s", want)
+		}
+	}
+	// Landing node IP must NOT be pinned to DIRECT in loop-guard rule
+	if strings.Contains(res.CompiledJSON, `"203.0.113.55/32"`) {
+		t.Fatalf("chained landing node IP must not be pinned to DIRECT")
+	}
+
+	if bin, err := exec.LookPath("sing-box"); err == nil {
+		p := filepath.Join(t.TempDir(), "complex.json")
+		if err := os.WriteFile(p, []byte(res.CompiledJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(bin, "check", "-c", p).CombinedOutput(); err != nil {
+			t.Fatalf("sing-box check failed: %v\n%s", err, string(out))
+		}
+	}
+}
+
+func TestDetourChainValidationRejectsCyclesAndUnknownTargets(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Nodes = append(cfg.Nodes,
+		model.NodeConfig{Tag: "hop-a", Type: "socks", Server: "198.51.100.1", ServerPort: 1080, Detour: "hop-b"},
+		model.NodeConfig{Tag: "hop-b", Type: "socks", Server: "198.51.100.2", ServerPort: 1080, Detour: "hop-a"},
+		model.NodeConfig{Tag: "hop-ghost", Type: "socks", Server: "198.51.100.3", ServerPort: 1080, Detour: "nonexistent"},
+	)
+	res := Compile(cfg, "home", "")
+	if res.Valid {
+		t.Fatalf("expected invalid config for cyclic/unknown detours")
+	}
+	joined := strings.Join(res.Errors, "\n")
+	if !strings.Contains(joined, "cycle detected") {
+		t.Fatalf("expected cycle error, got: %s", joined)
+	}
+	if !strings.Contains(joined, "unknown outbound") {
+		t.Fatalf("expected unknown outbound error, got: %s", joined)
 	}
 }

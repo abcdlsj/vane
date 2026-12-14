@@ -76,13 +76,15 @@ type AutoHealCfg struct {
 }
 
 type SceneConfig struct {
-	ID            string            `yaml:"id" json:"id"`
-	Name          string            `yaml:"name" json:"name"`
-	Match         SceneMatch        `yaml:"match" json:"match"`
-	ExtraExcludes []string          `yaml:"extra_excludes,omitempty" json:"extra_excludes,omitempty"`
-	DNSOverrides  map[string]string `yaml:"dns_overrides,omitempty" json:"dns_overrides,omitempty"`
-	PreferredExit map[string]string `yaml:"preferred_exit,omitempty" json:"preferred_exit,omitempty"`
-	BlockQUIC     *bool             `yaml:"block_overseas_quic,omitempty" json:"block_overseas_quic,omitempty"`
+	ID             string            `yaml:"id" json:"id"`
+	Name           string            `yaml:"name" json:"name"`
+	Match          SceneMatch        `yaml:"match" json:"match"`
+	CoexistPresets []string          `yaml:"coexist_presets,omitempty" json:"coexist_presets,omitempty"`
+	ExtraExcludes  []string          `yaml:"extra_excludes,omitempty" json:"extra_excludes,omitempty"`
+	ExtraRules     []RuleConfig      `yaml:"extra_rules,omitempty" json:"extra_rules,omitempty"`
+	DNSOverrides   map[string]string `yaml:"dns_overrides,omitempty" json:"dns_overrides,omitempty"`
+	PreferredExit  map[string]string `yaml:"preferred_exit,omitempty" json:"preferred_exit,omitempty"`
+	BlockQUIC      *bool             `yaml:"block_overseas_quic,omitempty" json:"block_overseas_quic,omitempty"`
 }
 
 type SceneMatch struct {
@@ -104,10 +106,12 @@ type ProviderConfig struct {
 
 type NodeConfig struct {
 	Tag           string            `yaml:"tag" json:"tag"`
-	Type          string            `yaml:"type" json:"type"` // vless | hysteria2 | trojan | shadowsocks | vmess | direct
+	Type          string            `yaml:"type" json:"type"` // vless | hysteria2 | trojan | shadowsocks | vmess | socks | http | direct
 	Server        string            `yaml:"server" json:"server"`
 	ServerPort    int               `yaml:"server_port" json:"server_port"`
 	Region        string            `yaml:"region" json:"region"`
+	Detour        string            `yaml:"detour,omitempty" json:"detour,omitempty"` // upstream relay node or group tag
+	Username      string            `yaml:"username,omitempty" json:"username,omitempty"`
 	UUID          string            `yaml:"uuid,omitempty" json:"uuid,omitempty"`
 	Flow          string            `yaml:"flow,omitempty" json:"flow,omitempty"`
 	Password      string            `yaml:"password,omitempty" json:"password,omitempty"`
@@ -138,12 +142,14 @@ type GroupConfig struct {
 	Default   string   `yaml:"default,omitempty" json:"default,omitempty"`
 	TestURL   string   `yaml:"test_url,omitempty" json:"test_url,omitempty"`
 	Interval  string   `yaml:"interval,omitempty" json:"interval,omitempty"`
+	Tolerance int      `yaml:"tolerance,omitempty" json:"tolerance,omitempty"`
 }
 
 type RuleConfig struct {
-	Type     string   `yaml:"type" json:"type"` // domain_suffix | domain | ip_cidr | geosite | geoip | protocol | final
+	Type     string   `yaml:"type" json:"type"` // domain_suffix | domain | ip_cidr | geosite | geoip | process_name | process_path_regex | port | port_range | protocol | final
 	Values   []string `yaml:"values,omitempty" json:"values,omitempty"`
 	Outbound string   `yaml:"outbound" json:"outbound"`
+	Lane     string   `yaml:"lane,omitempty" json:"lane,omitempty"`
 	Comment  string   `yaml:"comment,omitempty" json:"comment,omitempty"`
 }
 
@@ -183,6 +189,7 @@ type NodeStatus struct {
 	Region      string      `json:"region"`
 	Server      string      `json:"server"`
 	Port        int         `json:"port"`
+	Detour      string      `json:"detour,omitempty"`
 	RTTMs       int         `json:"rtt_ms"`
 	JitterMs    int         `json:"jitter_ms"`
 	LossPct     float64     `json:"loss_pct"`
@@ -191,6 +198,14 @@ type NodeStatus struct {
 	ActiveGroup string      `json:"active_group,omitempty"`
 	LastTested  time.Time   `json:"last_tested"`
 	Error       string      `json:"error,omitempty"`
+}
+
+type LaneStatus struct {
+	Name      string   `json:"name"`
+	Outbound  string   `json:"outbound"`
+	RuleCount int      `json:"rule_count"`
+	Matchers  []string `json:"matchers,omitempty"`
+	SceneOnly bool     `json:"scene_only,omitempty"`
 }
 
 type GroupStatus struct {
@@ -243,6 +258,7 @@ type TopologySnapshot struct {
 	ActiveConns   int             `json:"active_conns"`
 	Interfaces    []InterfaceInfo `json:"interfaces"`
 	Tunnels       []CoexistTunnel `json:"tunnels"`
+	Lanes         []LaneStatus    `json:"lanes,omitempty"`
 	Groups        []GroupStatus   `json:"groups"`
 	Nodes         []NodeStatus    `json:"nodes"`
 	RecentFlows   []FlowRecord    `json:"recent_flows"`

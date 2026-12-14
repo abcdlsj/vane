@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/abcdlsj/vane/internal/model"
@@ -68,13 +69,24 @@ func Compile(cfg model.VaneConfig, sceneID string, prevCompiled string) model.Va
 		Message: filterMsg,
 	})
 
-	// Merge TUN excludes (Base + Scene)
-	excludes := make([]string, 0, len(cfg.Base.TUN.ExcludeAddress)+len(scene.ExtraExcludes))
+	// Merge TUN excludes (Base + Scene + CoexistPresets)
+	presetExcludes, presetDNS := expandCoexistPresets(scene.CoexistPresets)
+	excludes := make([]string, 0, len(cfg.Base.TUN.ExcludeAddress)+len(scene.ExtraExcludes)+len(presetExcludes))
 	excludes = append(excludes, cfg.Base.TUN.ExcludeAddress...)
-	for _, ex := range scene.ExtraExcludes {
+	for _, ex := range append(scene.ExtraExcludes, presetExcludes...) {
 		if !slices.Contains(excludes, ex) {
 			excludes = append(excludes, ex)
 		}
+	}
+	if len(presetDNS) > 0 {
+		merged := make(map[string]string, len(presetDNS)+len(scene.DNSOverrides))
+		for k, v := range presetDNS {
+			merged[k] = v
+		}
+		for k, v := range scene.DNSOverrides {
+			merged[k] = v
+		}
+		scene.DNSOverrides = merged
 	}
 
 	// Check required excludes invariant (e.g., 198.18.0.0/16 & 100.64.0.0/10)
@@ -163,6 +175,19 @@ func Compile(cfg model.VaneConfig, sceneID string, prevCompiled string) model.Va
 		Name:    "policy-groups-integrity",
 		Passed:  grpOK,
 		Message: grpMsg,
+	})
+
+	// Check detour chain integrity & DAG acyclicity
+	detourOK, detourErrs := validateDetourChains(cfg.Nodes, nodeTags, groupTags)
+	detourMsg := "all proxy detour chains are valid and acyclic"
+	if !detourOK {
+		detourMsg = detourErrs[0]
+		res.Errors = append(res.Errors, detourErrs...)
+	}
+	res.Invariants = append(res.Invariants, model.InvariantCheck{
+		Name:    "detour-chain-acyclic",
+		Passed:  detourOK,
+		Message: detourMsg,
 	})
 
 	// Check proxy server IP loop guard (automatically emitted in compiled route rules)
@@ -429,13 +454,17 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 		}
 		switch g.Type {
 		case "fallback", "urltest":
+			tol := g.Tolerance
+			if tol <= 0 {
+				tol = 150
+			}
 			entry := map[string]any{
 				"type":      "urltest",
 				"tag":       g.Tag,
 				"outbounds": g.Outbounds,
 				"url":       fallbackStr(g.TestURL, "https://www.gstatic.com/generate_204"),
 				"interval":  fallbackStr(g.Interval, "120s"),
-				"tolerance": 150,
+				"tolerance": tol,
 			}
 			outbounds = append(outbounds, entry)
 		default:
@@ -454,10 +483,14 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 	serverIPs := []string{}
 	for _, n := range cfg.Nodes {
 		outbounds = append(outbounds, compileNode(n))
-		if addr, err := netip.ParseAddr(n.Server); err == nil {
-			cidr := fmt.Sprintf("%s/%d", addr.String(), addr.BitLen())
-			if !slices.Contains(serverIPs, cidr) {
-				serverIPs = append(serverIPs, cidr)
+		// Only pin direct-hop proxy server IPs to DIRECT; chained landing nodes
+		// with a detour must reach their server through the upstream relay.
+		if strings.TrimSpace(n.Detour) == "" {
+			if addr, err := netip.ParseAddr(n.Server); err == nil {
+				cidr := fmt.Sprintf("%s/%d", addr.String(), addr.BitLen())
+				if !slices.Contains(serverIPs, cidr) {
+					serverIPs = append(serverIPs, cidr)
+				}
 			}
 		}
 	}
@@ -490,44 +523,15 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 	}
 
 	finalOutbound := "PROXY"
-	for _, r := range cfg.Rules {
-		switch r.Type {
-		case "final":
+	allRules := make([]model.RuleConfig, 0, len(scene.ExtraRules)+len(cfg.Rules))
+	allRules = append(allRules, scene.ExtraRules...)
+	allRules = append(allRules, cfg.Rules...)
+	for _, r := range allRules {
+		if r.Type == "final" {
 			finalOutbound = r.Outbound
-		case "domain_suffix":
-			routeRules = append(routeRules, map[string]any{"domain_suffix": r.Values, "outbound": r.Outbound})
-		case "domain":
-			routeRules = append(routeRules, map[string]any{"domain": r.Values, "outbound": r.Outbound})
-		case "ip_cidr":
-			routeRules = append(routeRules, map[string]any{"ip_cidr": r.Values, "outbound": r.Outbound})
-		case "geosite":
-			sets := make([]string, 0, len(r.Values))
-			for _, v := range r.Values {
-				tag := "geosite-" + v
-				addRuleSet(tag)
-				sets = append(sets, tag)
-			}
-			routeRules = append(routeRules, map[string]any{"rule_set": sets, "outbound": r.Outbound})
-		case "geoip":
-			var sets []string
-			hasPrivate := false
-			for _, v := range r.Values {
-				lv := strings.ToLower(strings.TrimSpace(v))
-				if lv == "lan" || lv == "private" {
-					hasPrivate = true
-					continue
-				}
-				tag := "geoip-" + lv
-				addRuleSet(tag)
-				sets = append(sets, tag)
-			}
-			if hasPrivate {
-				routeRules = append(routeRules, map[string]any{"ip_is_private": true, "outbound": r.Outbound})
-			}
-			if len(sets) > 0 {
-				routeRules = append(routeRules, map[string]any{"rule_set": sets, "outbound": r.Outbound})
-			}
+			continue
 		}
+		routeRules = append(routeRules, compileRule(r, addRuleSet)...)
 	}
 
 	// Build deterministic route.rule_set entries for all referenced geosite/geoip tags
@@ -593,7 +597,53 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 }
 
 func compileNode(n model.NodeConfig) map[string]any {
+	ob := compileNodeBase(n)
+	if detour := strings.TrimSpace(n.Detour); detour != "" {
+		ob["detour"] = detour
+	}
+	return ob
+}
+
+func compileNodeBase(n model.NodeConfig) map[string]any {
 	switch strings.ToLower(strings.TrimSpace(n.Type)) {
+	case "socks", "socks5":
+		ob := map[string]any{
+			"type":        "socks",
+			"tag":         n.Tag,
+			"server":      n.Server,
+			"server_port": n.ServerPort,
+		}
+		if n.Username != "" {
+			ob["username"] = n.Username
+		}
+		if n.Password != "" {
+			ob["password"] = n.Password
+		}
+		return ob
+	case "http":
+		ob := map[string]any{
+			"type":        "http",
+			"tag":         n.Tag,
+			"server":      n.Server,
+			"server_port": n.ServerPort,
+		}
+		if n.Username != "" {
+			ob["username"] = n.Username
+		}
+		if n.Password != "" {
+			ob["password"] = n.Password
+		}
+		if (n.TLS != nil && *n.TLS) || n.SNI != "" {
+			tlsCfg := map[string]any{
+				"enabled":     true,
+				"server_name": fallbackStr(n.SNI, n.Server),
+			}
+			if n.Insecure {
+				tlsCfg["insecure"] = true
+			}
+			ob["tls"] = tlsCfg
+		}
+		return ob
 	case "hysteria2":
 		tlsCfg := map[string]any{
 			"enabled":     true,
@@ -853,4 +903,158 @@ func UnifiedLineDiff(a, b string) string {
 		}
 	}
 	return strings.Join(out, "\n")
+}
+
+func expandCoexistPresets(presets []string) (excludes []string, dnsOverrides map[string]string) {
+	dnsOverrides = map[string]string{}
+	for _, raw := range presets {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "tailscale":
+			excludes = append(excludes, "100.64.0.0/10")
+			dnsOverrides["ts.net"] = "100.100.100.100"
+		case "wireguard":
+			excludes = append(excludes, "10.0.0.0/8")
+		case "atrust":
+			excludes = append(excludes, "198.18.0.0/16")
+		}
+	}
+	return excludes, dnsOverrides
+}
+
+func validateDetourChains(nodes []model.NodeConfig, nodeTags map[string]model.NodeConfig, groupTags map[string]model.GroupConfig) (bool, []string) {
+	var errs []string
+	// Build adjacency for cycle detection across node detours and group members.
+	adj := map[string][]string{}
+	for _, n := range nodes {
+		d := strings.TrimSpace(n.Detour)
+		if d == "" {
+			continue
+		}
+		if d == n.Tag {
+			errs = append(errs, fmt.Sprintf("node %q detour cannot reference itself", n.Tag))
+			continue
+		}
+		if d == "DIRECT" || d == "REJECT" {
+			errs = append(errs, fmt.Sprintf("node %q detour cannot target built-in %q", n.Tag, d))
+			continue
+		}
+		_, isNode := nodeTags[d]
+		_, isGrp := groupTags[d]
+		if !isNode && !isGrp {
+			errs = append(errs, fmt.Sprintf("node %q detour references unknown outbound %q", n.Tag, d))
+			continue
+		}
+		adj[n.Tag] = append(adj[n.Tag], d)
+	}
+	for _, g := range groupTags {
+		for _, m := range g.Outbounds {
+			if m == "DIRECT" || m == "REJECT" {
+				continue
+			}
+			if _, ok := nodeTags[m]; ok {
+				adj[g.Tag] = append(adj[g.Tag], m)
+			} else if _, ok := groupTags[m]; ok {
+				adj[g.Tag] = append(adj[g.Tag], m)
+			}
+		}
+	}
+
+	// Standard 3-color DFS (0=unvisited, 1=visiting, 2=done)
+	state := map[string]int{}
+	var dfs func(cur string, trail []string)
+	dfs = func(cur string, trail []string) {
+		state[cur] = 1
+		for _, nxt := range adj[cur] {
+			switch state[nxt] {
+			case 1:
+				errs = append(errs, fmt.Sprintf("detour/group cycle detected: %s -> %s", strings.Join(trail, " -> "), nxt))
+			case 0:
+				dfs(nxt, append(trail, nxt))
+			}
+		}
+		state[cur] = 2
+	}
+
+	keys := make([]string, 0, len(adj))
+	for k := range adj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if state[k] == 0 {
+			dfs(k, []string{k})
+		}
+	}
+
+	return len(errs) == 0, errs
+}
+
+func applyRuleTarget(entry map[string]any, outbound string) map[string]any {
+	if strings.EqualFold(strings.TrimSpace(outbound), "REJECT") {
+		entry["action"] = "reject"
+	} else {
+		entry["outbound"] = outbound
+	}
+	return entry
+}
+
+func compileRule(r model.RuleConfig, addRuleSet func(string)) []map[string]any {
+	switch r.Type {
+	case "domain_suffix":
+		return []map[string]any{applyRuleTarget(map[string]any{"domain_suffix": r.Values}, r.Outbound)}
+	case "domain":
+		return []map[string]any{applyRuleTarget(map[string]any{"domain": r.Values}, r.Outbound)}
+	case "ip_cidr":
+		return []map[string]any{applyRuleTarget(map[string]any{"ip_cidr": r.Values}, r.Outbound)}
+	case "process_name":
+		return []map[string]any{applyRuleTarget(map[string]any{"process_name": r.Values}, r.Outbound)}
+	case "process_path_regex":
+		return []map[string]any{applyRuleTarget(map[string]any{"process_path_regex": r.Values}, r.Outbound)}
+	case "port":
+		ports := make([]int, 0, len(r.Values))
+		for _, v := range r.Values {
+			if p, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && p > 0 && p <= 65535 {
+				ports = append(ports, p)
+			}
+		}
+		if len(ports) == 0 {
+			return nil
+		}
+		return []map[string]any{applyRuleTarget(map[string]any{"port": ports}, r.Outbound)}
+	case "port_range":
+		return []map[string]any{applyRuleTarget(map[string]any{"port_range": r.Values}, r.Outbound)}
+	case "protocol":
+		return []map[string]any{applyRuleTarget(map[string]any{"protocol": r.Values}, r.Outbound)}
+	case "geosite":
+		sets := make([]string, 0, len(r.Values))
+		for _, v := range r.Values {
+			tag := "geosite-" + v
+			addRuleSet(tag)
+			sets = append(sets, tag)
+		}
+		return []map[string]any{applyRuleTarget(map[string]any{"rule_set": sets}, r.Outbound)}
+	case "geoip":
+		var out []map[string]any
+		var sets []string
+		hasPrivate := false
+		for _, v := range r.Values {
+			lv := strings.ToLower(strings.TrimSpace(v))
+			if lv == "lan" || lv == "private" {
+				hasPrivate = true
+				continue
+			}
+			tag := "geoip-" + lv
+			addRuleSet(tag)
+			sets = append(sets, tag)
+		}
+		if hasPrivate {
+			out = append(out, applyRuleTarget(map[string]any{"ip_is_private": true}, r.Outbound))
+		}
+		if len(sets) > 0 {
+			out = append(out, applyRuleTarget(map[string]any{"rule_set": sets}, r.Outbound))
+		}
+		return out
+	default:
+		return nil
+	}
 }

@@ -612,7 +612,8 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 		"route":     routeObj,
 		"experimental": map[string]any{
 			"cache_file": map[string]any{
-				"enabled": true,
+				"enabled":      true,
+				"store_fakeip": cfg.Base.TUN.Enabled,
 			},
 			"clash_api": map[string]any{
 				"external_controller": fallbackStr(cfg.Base.ClashAPI, "127.0.0.1:19090"),

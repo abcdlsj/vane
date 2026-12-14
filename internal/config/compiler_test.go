@@ -338,4 +338,7 @@ func TestDNSRulesMirrorProxyPriorityBeforeGeositeCN(t *testing.T) {
 	if gstaticIdx > geositeCNIdx {
 		t.Fatalf("expected higher-priority proxy domain rule (gstatic.com at %d) to precede geosite-cn (at %d) in DNS rules", gstaticIdx, geositeCNIdx)
 	}
+	if !strings.Contains(res.CompiledJSON, `"store_fakeip": true`) {
+		t.Fatalf("expected store_fakeip enabled in cache_file when TUN is enabled")
+	}
 }

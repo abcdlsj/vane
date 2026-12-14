@@ -230,3 +230,17 @@ export interface UpdateStatus {
   notes?: string
   error?: string
 }
+
+export interface TUNServiceStatus {
+  supported: boolean
+  installed: boolean
+  running: boolean
+  attached: boolean
+  plist_path?: string
+  socket_path?: string
+}
+
+export interface TUNServiceInstallResult {
+  status: TUNServiceStatus
+  tun_result?: ApplyResult
+}

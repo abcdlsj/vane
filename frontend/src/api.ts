@@ -8,6 +8,8 @@ import type {
   SubscriptionRefreshResult,
   TopologySnapshot,
   TraceResult,
+  TUNServiceInstallResult,
+  TUNServiceStatus,
   UIPreferences,
   UpdateStatus,
   ValidateResult,
@@ -86,6 +88,14 @@ export const api = {
   getAutoStart: () => request<{ enabled: boolean }>('/autostart'),
   setAutoStart: (enabled: boolean) =>
     request<{ enabled: boolean }>('/autostart', { method: 'POST', body: JSON.stringify({ enabled }) }),
+  getTUNService: () => request<TUNServiceStatus>('/tun-service'),
+  installTUNService: (enable_tun = false) =>
+    request<TUNServiceInstallResult>('/tun-service/install', {
+      method: 'POST',
+      body: JSON.stringify({ enable_tun }),
+    }),
+  uninstallTUNService: () =>
+    request<TUNServiceStatus>('/tun-service/uninstall', { method: 'POST' }),
   refreshSubscription: (url: string) =>
     request<SubscriptionRefreshResult>('/v1/subscriptions/refresh', {
       method: 'POST',

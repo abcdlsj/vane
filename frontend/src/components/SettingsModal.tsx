@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import { type Lang, t } from '../i18n'
-import type { UIPreferences, UpdateStatus } from '../types'
+import type { TUNServiceStatus, UIPreferences, UpdateStatus } from '../types'
 import { MoonIcon, RotateCwIcon, SunIcon, SunMoonIcon, XIcon } from './Icons'
 
 interface Props {
@@ -13,6 +13,7 @@ interface Props {
   onUpdatePrefs: (next: UIPreferences) => void
   onToggleTUN: (enabled: boolean) => void
   onToggleSystemProxy: (enabled: boolean) => void
+  onRefresh?: () => void
 }
 
 export const SettingsModal: React.FC<Props> = ({
@@ -24,11 +25,15 @@ export const SettingsModal: React.FC<Props> = ({
   onUpdatePrefs,
   onToggleTUN,
   onToggleSystemProxy,
+  onRefresh,
 }) => {
   const [upd, setUpd] = useState<UpdateStatus | null>(null)
   const [checkedOnce, setCheckedOnce] = useState(false)
   const [autoStart, setAutoStart] = useState(false)
   const [autoStartBusy, setAutoStartBusy] = useState(false)
+  const [tunSvc, setTunSvc] = useState<TUNServiceStatus | null>(null)
+  const [tunSvcBusy, setTunSvcBusy] = useState<'install' | 'uninstall' | null>(null)
+  const [tunSvcErr, setTunSvcErr] = useState<string | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -48,6 +53,12 @@ export const SettingsModal: React.FC<Props> = ({
         if (alive) setAutoStart(Boolean(res.enabled))
       })
       .catch(() => {})
+    api
+      .getTUNService()
+      .then((res) => {
+        if (alive) setTunSvc(res)
+      })
+      .catch(() => {})
     const timer = window.setInterval(load, 1500)
     return () => {
       alive = false
@@ -64,6 +75,43 @@ export const SettingsModal: React.FC<Props> = ({
       // ignore
     } finally {
       setAutoStartBusy(false)
+    }
+  }
+
+  const handleInstallTUNService = async () => {
+    setTunSvcBusy('install')
+    setTunSvcErr(null)
+    try {
+      const res = await api.installTUNService(true)
+      setTunSvc(res.status)
+      if (res.tun_result && !res.tun_result.applied && res.tun_result.error) {
+        setTunSvcErr(res.tun_result.error)
+      }
+      onRefresh?.()
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (!msg.toLowerCase().includes('cancelled')) {
+        setTunSvcErr(msg)
+      }
+    } finally {
+      setTunSvcBusy(null)
+    }
+  }
+
+  const handleUninstallTUNService = async () => {
+    setTunSvcBusy('uninstall')
+    setTunSvcErr(null)
+    try {
+      const st = await api.uninstallTUNService()
+      setTunSvc(st)
+      onRefresh?.()
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (!msg.toLowerCase().includes('cancelled')) {
+        setTunSvcErr(msg)
+      }
+    } finally {
+      setTunSvcBusy(null)
     }
   }
 
@@ -267,19 +315,64 @@ export const SettingsModal: React.FC<Props> = ({
           </div>
 
           {/* TUN Mode */}
-          <div className="py-3.5 flex items-center justify-between gap-4">
-            <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'tunSetting')}</span>
-            <button
-              type="button"
-              onClick={() => onToggleTUN(!tunEnabled)}
-              className="w-10 h-5.5 rounded-full relative transition-colors cursor-pointer shrink-0"
-              style={{ background: tunEnabled ? 'var(--ok)' : 'var(--line-strong)' }}
-            >
-              <span
-                className="block w-4 h-4 rounded-full bg-white shadow-sm transition-transform"
-                style={{ transform: tunEnabled ? 'translateX(21px)' : 'translateX(3px)' }}
-              />
-            </button>
+          <div className="py-3.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'tunSetting')}</span>
+                {tunSvc?.supported && (
+                  <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[var(--fg-3)]">
+                    <span>
+                      {tunSvc.installed && tunSvc.running
+                        ? t(lang, 'tunServiceReady')
+                        : t(lang, 'tunServiceHint')}
+                    </span>
+                    {tunSvc.installed && (
+                      <button
+                        type="button"
+                        disabled={tunSvcBusy !== null}
+                        onClick={() => void handleUninstallTUNService()}
+                        className="text-[11px] text-[var(--fg-3)] hover:text-[var(--fg)] underline underline-offset-2 cursor-pointer disabled:opacity-50"
+                      >
+                        {tunSvcBusy === 'uninstall'
+                          ? t(lang, 'tunServiceUninstalling')
+                          : t(lang, 'tunServiceUninstall')}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+              {tunSvc?.supported && (!tunSvc.installed || !tunSvc.running) ? (
+                <button
+                  type="button"
+                  disabled={tunSvcBusy !== null}
+                  onClick={() => void handleInstallTUNService()}
+                  className="h-7 px-3 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors shrink-0 disabled:opacity-60"
+                  style={{
+                    background: 'var(--fg)',
+                    color: 'var(--bg-surface)',
+                  }}
+                >
+                  {tunSvcBusy === 'install'
+                    ? t(lang, 'tunServiceInstalling')
+                    : t(lang, 'tunServiceInstall')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onToggleTUN(!tunEnabled)}
+                  className="w-10 h-5.5 rounded-full relative transition-colors cursor-pointer shrink-0"
+                  style={{ background: tunEnabled ? 'var(--ok)' : 'var(--line-strong)' }}
+                >
+                  <span
+                    className="block w-4 h-4 rounded-full bg-white shadow-sm transition-transform"
+                    style={{ transform: tunEnabled ? 'translateX(21px)' : 'translateX(3px)' }}
+                  />
+                </button>
+              )}
+            </div>
+            {tunSvcErr && (
+              <div className="text-[11px] text-[var(--err)] break-words">{tunSvcErr}</div>
+            )}
           </div>
 
           {/* Launch at Login */}

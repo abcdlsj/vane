@@ -54,6 +54,11 @@ if [[ -f "${ROOT}/build/darwin/icon.icns" ]]; then
   cp "${ROOT}/build/darwin/icon.icns" "${APP_BUNDLE}/Contents/Resources/icon.icns"
 fi
 
+# Bundle vaned inside Vane.app/Contents/Resources/vaned so the desktop app can
+# install the privileged TUN LaunchDaemon directly from Settings without a repo checkout.
+cp "${OUT_DIR}/vaned" "${APP_BUNDLE}/Contents/Resources/vaned"
+chmod 755 "${APP_BUNDLE}/Contents/Resources/vaned"
+
 # Bundle sing-box inside Vane.app/Contents/Resources/sing-box when available.
 # VANE_SING_BOX may be a file (any arch) or a directory holding sing-box-<arch>
 # binaries, which is what the release job downloads for arm64 + amd64.
@@ -136,6 +141,9 @@ fi
 echo "==> Signing Vane.app, vane, and vaned with '${IDENTITY}'..."
 codesign "${SIGN_ARGS[@]}" "${OUT_DIR}/vane"
 codesign "${SIGN_ARGS[@]}" "${OUT_DIR}/vaned"
+if [[ -x "${APP_BUNDLE}/Contents/Resources/vaned" ]]; then
+  codesign "${SIGN_ARGS[@]}" "${APP_BUNDLE}/Contents/Resources/vaned"
+fi
 if [[ -x "${APP_BUNDLE}/Contents/Resources/sing-box" ]]; then
   codesign "${SIGN_ARGS[@]}" "${APP_BUNDLE}/Contents/Resources/sing-box"
 fi

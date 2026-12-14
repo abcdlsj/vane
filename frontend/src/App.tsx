@@ -148,13 +148,27 @@ export const App: React.FC = () => {
   const handleToggleTUN = async (enabled: boolean) => {
     setActionError(null)
     try {
+      if (enabled) {
+        const svc = await api.getTUNService().catch(() => null)
+        if (svc?.supported && (!svc.installed || !svc.running)) {
+          const res = await api.installTUNService(true)
+          if (res.tun_result && !res.tun_result.applied && res.tun_result.error) {
+            setActionError(res.tun_result.error)
+          }
+          await refresh()
+          return
+        }
+      }
       const res = await api.setTUN(enabled)
       if (!res.applied && res.error) {
         setActionError(res.error)
       }
       await refresh()
     } catch (e) {
-      setActionError(String(e))
+      const msg = e instanceof Error ? e.message : String(e)
+      if (!msg.toLowerCase().includes('cancelled')) {
+        setActionError(msg)
+      }
     }
   }
 
@@ -373,6 +387,7 @@ export const App: React.FC = () => {
         onUpdatePrefs={updatePrefs}
         onToggleTUN={handleToggleTUN}
         onToggleSystemProxy={handleToggleSysProxy}
+        onRefresh={() => void refresh()}
       />
     </div>
   )

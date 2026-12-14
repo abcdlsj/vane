@@ -114,8 +114,19 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
   const handleToggleTUN = async () => {
     setBusy(true)
     try {
-      await api.setTUN(!snapshot.tun_enabled)
+      const next = !snapshot.tun_enabled
+      if (next) {
+        const svc = await api.getTUNService().catch(() => null)
+        if (svc?.supported && (!svc.installed || !svc.running)) {
+          await api.installTUNService(true)
+          await onRefresh()
+          return
+        }
+      }
+      await api.setTUN(next)
       await onRefresh()
+    } catch {
+      // ignore user-cancelled authorization or transient errors
     } finally {
       setBusy(false)
     }

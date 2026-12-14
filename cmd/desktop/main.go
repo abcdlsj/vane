@@ -6,6 +6,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"github.com/abcdlsj/vane/frontend"
 	"github.com/abcdlsj/vane/internal/daemon"
 	"github.com/abcdlsj/vane/internal/ipc"
+	"github.com/abcdlsj/vane/internal/model"
 	"github.com/abcdlsj/vane/internal/updater"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -59,21 +61,45 @@ func main() {
 	defer cancel()
 
 	var (
-		embedded   *daemon.Daemon
-		apiHandler http.Handler
-		tray       *application.SystemTray
-		trayMu     sync.Mutex
+		backendMu        sync.RWMutex
+		embedded         *daemon.Daemon
+		extClient        *ipc.Client
+		apiHandler       http.Handler
+		attachedExternal bool
+		tray             *application.SystemTray
+		trayMu           sync.Mutex
 	)
+
+	getBackend := func() (*daemon.Daemon, *ipc.Client, http.Handler, bool) {
+		backendMu.RLock()
+		defer backendMu.RUnlock()
+		return embedded, extClient, apiHandler, attachedExternal
+	}
 
 	updateTrayLabel := func() {
 		trayMu.Lock()
 		tr := tray
 		trayMu.Unlock()
-		if tr == nil || embedded == nil {
+		if tr == nil {
 			return
 		}
-		snap := embedded.Snapshot()
-		prefs := embedded.GetPreferences()
+		emb, cli, _, _ := getBackend()
+		var snap model.TopologySnapshot
+		var prefs model.UIPreferences
+		switch {
+		case emb != nil:
+			snap = emb.Snapshot()
+			prefs = emb.GetPreferences()
+		case cli != nil:
+			tctx, tcancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+			defer tcancel()
+			if err := cli.Get(tctx, "/v1/status", &snap); err != nil {
+				return
+			}
+			_ = cli.Get(tctx, "/v1/prefs", &prefs)
+		default:
+			return
+		}
 		mode := prefs.MenuBar
 		if mode == "" {
 			mode = "icon"
@@ -133,20 +159,7 @@ func main() {
 		tr.SetTooltip(fmt.Sprintf("Vane · %s · %s · %s", snap.SceneName, modeDesc, latencyLabel))
 	}
 
-	// In --demo mode, always boot an isolated ephemeral daemon so we never touch
-	// the user's real config, database, or live daemon socket.
-	attachedExternal := false
-	if !demoMode {
-		probeClient := ipc.NewClient(endpoint)
-		var pingOut map[string]any
-		if err := probeClient.Get(ctx, "/v1/status", &pingOut); err == nil {
-			log.Printf("connected to external vaned at %s", endpoint)
-			apiHandler = newIPCProxyHandler(probeClient)
-			attachedExternal = true
-		}
-	}
-
-	if !attachedExternal {
+	startEmbedded := func() error {
 		daemonEndpoint := endpoint
 		if demoMode {
 			daemonEndpoint = "" // Ephemeral demo mode does not hijack default IPC socket
@@ -163,26 +176,66 @@ func main() {
 			},
 		})
 		if err != nil {
-			log.Fatalf("init embedded daemon: %v", err)
+			return fmt.Errorf("init embedded daemon: %w", err)
 		}
 		if err := d.Start(ctx); err != nil {
-			log.Fatalf("start embedded daemon: %v", err)
+			return fmt.Errorf("start embedded daemon: %w", err)
 		}
+		backendMu.Lock()
 		embedded = d
+		extClient = nil
 		apiHandler = d.Handler()
+		attachedExternal = false
+		backendMu.Unlock()
 		if demoMode {
 			log.Printf("started Vane in ephemeral --demo mode")
 		} else {
 			log.Printf("started embedded vaned on %s", daemonEndpoint)
+		}
+		return nil
+	}
+
+	stopEmbeddedDaemonOnly := func() {
+		backendMu.Lock()
+		d := embedded
+		embedded = nil
+		backendMu.Unlock()
+		if d != nil {
+			_ = d.Stop()
+		}
+	}
+
+	attachExternal := func(ep string) {
+		cli := ipc.NewClient(ep)
+		backendMu.Lock()
+		embedded = nil
+		extClient = cli
+		apiHandler = newIPCProxyHandler(cli)
+		attachedExternal = true
+		backendMu.Unlock()
+		log.Printf("connected to external vaned at %s", ep)
+	}
+
+	// In --demo mode, always boot an isolated ephemeral daemon so we never touch
+	// the user's real config, database, or live daemon socket.
+	if !demoMode {
+		probeClient := ipc.NewClient(endpoint)
+		var pingOut map[string]any
+		if err := probeClient.Get(ctx, "/v1/status", &pingOut); err == nil {
+			attachExternal(endpoint)
+		}
+	}
+
+	if _, _, _, isExt := getBackend(); !isExt {
+		if err := startEmbedded(); err != nil {
+			log.Fatalf("%v", err)
 		}
 	}
 	var stopEmbeddedOnce sync.Once
 	stopEmbedded := func() {
 		stopEmbeddedOnce.Do(func() {
 			cancel()
-			if embedded != nil {
-				_ = embedded.Stop()
-			}
+			stopEmbeddedDaemonOnly()
 		})
 	}
 	defer stopEmbedded()
@@ -259,9 +312,115 @@ func main() {
 	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/api/v1/"):
+			_, _, h, _ := getBackend()
+			if h == nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "daemon is switching, please retry"})
+				return
+			}
 			r2 := r.Clone(r.Context())
 			r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
-			apiHandler.ServeHTTP(w, r2)
+			h.ServeHTTP(w, r2)
+			return
+		case r.URL.Path == "/api/tun-service" && r.Method == http.MethodGet:
+			_, _, _, isExt := getBackend()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(probeTUNServiceStatus(r.Context(), isExt))
+			return
+		case r.URL.Path == "/api/tun-service/install" && r.Method == http.MethodPost:
+			var req struct {
+				EnableTUN bool `json:"enable_tun"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			w.Header().Set("Content-Type", "application/json")
+			if demoMode {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "TUN service install is disabled in demo mode"})
+				return
+			}
+			// Stop embedded daemon before bootstrapping the privileged LaunchDaemon so
+			// sing-box ports (:17890 / :19090) are released cleanly.
+			wasEmbedded := false
+			if emb, _, _, _ := getBackend(); emb != nil {
+				wasEmbedded = true
+				stopEmbeddedDaemonOnly()
+			}
+			if err := installTUNService(r.Context(), dataDir, singBoxBin); err != nil {
+				if wasEmbedded {
+					_ = startEmbedded()
+				}
+				code := http.StatusInternalServerError
+				cancelled := errors.Is(err, errTUNServiceCancelled)
+				if cancelled {
+					code = http.StatusConflict
+				}
+				w.WriteHeader(code)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error":     err.Error(),
+					"cancelled": cancelled,
+				})
+				return
+			}
+			if err := waitForTUNServiceReady(r.Context(), 6*time.Second); err != nil {
+				if wasEmbedded {
+					_ = startEmbedded()
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+				return
+			}
+			attachExternal(tunServiceEndpoint)
+			var tunRes *model.ApplyResult
+			if req.EnableTUN {
+				_, cli, _, _ := getBackend()
+				if cli != nil {
+					var res model.ApplyResult
+					if err := cli.Post(r.Context(), "/v1/tun", map[string]bool{"enabled": true}, &res); err == nil {
+						tunRes = &res
+					} else {
+						tunRes = &model.ApplyResult{Error: err.Error()}
+					}
+				}
+			}
+			go updateTrayLabel()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":     probeTUNServiceStatus(r.Context(), true),
+				"tun_result": tunRes,
+			})
+			return
+		case r.URL.Path == "/api/tun-service/uninstall" && r.Method == http.MethodPost:
+			w.Header().Set("Content-Type", "application/json")
+			if demoMode {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "TUN service uninstall is disabled in demo mode"})
+				return
+			}
+			// Cleanly turn off TUN before tearing down the privileged daemon.
+			if _, cli, _, isExt := getBackend(); isExt && cli != nil {
+				var res model.ApplyResult
+				_ = cli.Post(r.Context(), "/v1/tun", map[string]bool{"enabled": false}, &res)
+			}
+			if err := uninstallTUNService(r.Context()); err != nil {
+				code := http.StatusInternalServerError
+				cancelled := errors.Is(err, errTUNServiceCancelled)
+				if cancelled {
+					code = http.StatusConflict
+				}
+				w.WriteHeader(code)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error":     err.Error(),
+					"cancelled": cancelled,
+				})
+				return
+			}
+			if err := startEmbedded(); err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+				return
+			}
+			go updateTrayLabel()
+			_ = json.NewEncoder(w).Encode(probeTUNServiceStatus(r.Context(), false))
 			return
 		case r.URL.Path == "/api/autostart" && r.Method == http.MethodGet:
 			w.Header().Set("Content-Type", "application/json")
@@ -447,9 +606,16 @@ func main() {
 		openMainWindow("")
 	})
 	menu.Add("Run Benchmark").OnClick(func(*application.Context) {
-		if embedded != nil {
+		emb, cli, _, _ := getBackend()
+		if emb != nil {
 			go func() {
-				_ = embedded.Benchmark(ctx, "")
+				_ = emb.Benchmark(ctx, "")
+				updateTrayLabel()
+			}()
+		} else if cli != nil {
+			go func() {
+				var out map[string]any
+				_ = cli.Post(ctx, "/v1/bench", map[string]string{"target": ""}, &out)
 				updateTrayLabel()
 			}()
 		}
@@ -470,23 +636,22 @@ func main() {
 	trayMu.Unlock()
 	updateTrayLabel()
 
-	// Periodically refresh compact 2-row speed icon ONLY when MenuBar mode == "speed"
-	if embedded != nil {
-		go func() {
-			ticker := time.NewTicker(2 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					if embedded.GetPreferences().MenuBar == "speed" {
-						updateTrayLabel()
-					}
+	// Periodically refresh tray icon (speed mode on embedded, or any state on external vaned)
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				emb, _, _, isExt := getBackend()
+				if isExt || (emb != nil && emb.GetPreferences().MenuBar == "speed") {
+					updateTrayLabel()
 				}
 			}
-		}()
-	}
+		}
+	}()
 
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
 		showAndActivateWindow(mainWin, ensureWebView, 120*time.Millisecond)

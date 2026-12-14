@@ -6,6 +6,8 @@ import type {
   EventRecord,
   RevisionRecord,
   SubscriptionRefreshResult,
+  TopologyDetourEditRequest,
+  TopologyLaneEditRequest,
   TopologySnapshot,
   TraceResult,
   TUNServiceInstallResult,
@@ -102,6 +104,16 @@ export const api = {
     request<SubscriptionRefreshResult>('/v1/subscriptions/refresh', {
       method: 'POST',
       body: JSON.stringify({ url }),
+    }),
+  editTopologyLane: (req: TopologyLaneEditRequest) =>
+    request<ApplyResult>('/v1/topology/lane', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
+  editTopologyDetour: (req: TopologyDetourEditRequest) =>
+    request<ApplyResult>('/v1/topology/detour', {
+      method: 'POST',
+      body: JSON.stringify(req),
     }),
 }
 

@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react'
-import { formatBytes, formatBytesPerSec } from '../api'
+import { api, formatBytes, formatBytesPerSec } from '../api'
 import { type Lang, t } from '../i18n'
-import type { GroupStatus, NodeStatus, TopologySnapshot } from '../types'
+import type { GroupStatus, LaneStatus, NodeStatus, TopologySnapshot } from '../types'
 import { RotateCwIcon, XIcon } from './Icons'
+import { type EditModalTab, TopologyEditModal } from './TopologyEditModal'
 
 interface Props {
   snapshot: TopologySnapshot
@@ -15,6 +16,8 @@ interface Props {
   onToggleTUN: (enabled: boolean) => Promise<void>
   onBenchAll: () => Promise<void>
   onTraceDomain: (domain: string) => void
+  onRefresh: () => Promise<void>
+  onOpenConfig: () => void
 }
 
 function shortProto(proto?: string): string {
@@ -32,7 +35,6 @@ function truncateLabel(s: string, max = 18): string {
 function buildSmoothSparkPath(history: number[], x0: number, yMid: number, w: number, h: number): string {
   const valid = history.filter((v) => v > 0)
   if (valid.length < 2) {
-    // Gentle baseline wave so card keeps balanced graphic weight even before history accumulates
     return `M ${x0} ${yMid} L ${x0 + w} ${yMid}`
   }
   const min = Math.min(...valid)
@@ -53,12 +55,24 @@ function buildSmoothSparkPath(history: number[], x0: number, yMid: number, w: nu
   return d
 }
 
-interface ExitCardModel {
+interface LaneCardModel {
+  id: string
+  lane: LaneStatus
+  targetGroupId: string
+  subtitle: string
+  accentColor: string
+}
+
+interface GroupRowModel {
   id: string
   kind: 'group' | 'direct'
   kicker: string
-  title: string
-  subRight: string
+  strategy: string
+  exitTitle: string
+  exitProto: string
+  exitRegion: string
+  detourRelay?: string
+  relayRttText?: string
   subBottom?: string
   rttText: string
   ledColor: string
@@ -67,7 +81,20 @@ interface ExitCardModel {
   flowBytes: number
   isError: boolean
   group?: GroupStatus
+  selectedNode?: NodeStatus
 }
+
+type HoverTarget =
+  | { kind: 'core' }
+  | { kind: 'lane'; id: string; groupId: string }
+  | { kind: 'group'; id: string }
+  | null
+
+type InspectTarget =
+  | { kind: 'core' }
+  | { kind: 'lane'; id: string }
+  | { kind: 'group'; id: string }
+  | null
 
 export const TopologyCanvas: React.FC<Props> = ({
   snapshot,
@@ -80,21 +107,31 @@ export const TopologyCanvas: React.FC<Props> = ({
   onToggleTUN,
   onBenchAll,
   onTraceDomain,
+  onRefresh,
+  onOpenConfig,
 }) => {
-  // Default to inspecting PROXY so 1-click node switching is immediately available;
-  // clicking × or the empty dot-grid canvas dismisses the drawer for pure full-bleed topology.
-  const [inspectId, setInspectId] = useState<string | null>(() => {
+  const [inspect, setInspect] = useState<InspectTarget>(() => {
     const hasProxy = snapshot.groups.some((g) => g.tag === 'PROXY')
-    return hasProxy ? 'PROXY' : snapshot.groups[0]?.tag ?? null
+    const firstTag = hasProxy ? 'PROXY' : snapshot.groups[0]?.tag
+    return firstTag ? { kind: 'group', id: firstTag } : null
   })
-  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [hovered, setHovered] = useState<HoverTarget>(null)
   const [switchingKey, setSwitchingKey] = useState<string | null>(null)
+
+  // Phase 3: Lightweight edit modal + inline lane deletion state
+  const [editModalOpen, setEditModalOpen] = useState(false)
+  const [editModalTab, setEditModalTab] = useState<EditModalTab>('lane')
+  const [editModalNodeTag, setEditModalNodeTag] = useState<string | undefined>(undefined)
+  const [removingLane, setRemovingLane] = useState(false)
+  const [drawerError, setDrawerError] = useState<string | null>(null)
 
   const nodeMap = useMemo(() => {
     const m = new Map<string, NodeStatus>()
     for (const n of snapshot.nodes) m.set(n.tag, n)
     return m
   }, [snapshot.nodes])
+
+  const groupTagSet = useMemo(() => new Set(snapshot.groups.map((g) => g.tag)), [snapshot.groups])
 
   const primaryIface = useMemo(
     () => snapshot.interfaces.find((i) => i.primary) ?? snapshot.interfaces[0],
@@ -104,19 +141,19 @@ export const TopologyCanvas: React.FC<Props> = ({
   const tunnelNote = useMemo(() => {
     if (snapshot.tunnels.length > 0) {
       const names = snapshot.tunnels.map((tu) => tu.name).slice(0, 2).join(', ')
-      return `${names} ${t(lang, 'isolated').toLowerCase()}`
+      return `${names} · ${t(lang, 'isolated').toLowerCase()}`
     }
     return 'LAN · Private'
   }, [snapshot.tunnels, lang])
 
-  // Build ordered exit cards: PROXY -> AI -> other groups -> DIRECT
-  const exitCards: ExitCardModel[] = useMemo(() => {
+  // Build ordered Policy Group + Exit rows (Col 3 & Col 4 aligned)
+  const groupRows: GroupRowModel[] = useMemo(() => {
     const orderedGroups = [...snapshot.groups].sort((a, b) => {
       const rank = (tag: string) => (tag === 'PROXY' ? 0 : tag === 'AI' ? 1 : 2)
       return rank(a.tag) - rank(b.tag)
     })
 
-    const cards: ExitCardModel[] = orderedGroups.map((g) => {
+    const rows: GroupRowModel[] = orderedGroups.map((g) => {
       const selNode = nodeMap.get(g.selected)
       const rtt = selNode?.rtt_ms ?? g.rtt_ms ?? 0
       const health = selNode?.health ?? g.health
@@ -131,12 +168,21 @@ export const TopologyCanvas: React.FC<Props> = ({
       else if (g.tag === 'AI') ledColor = 'var(--ai)'
       else if (health === 'warn') ledColor = 'var(--warn)'
 
+      const relayTag = selNode?.detour || undefined
+      const relayNode = relayTag ? nodeMap.get(relayTag) : undefined
+      const relayRttText =
+        relayNode && relayNode.rtt_ms > 0 ? `${relayNode.rtt_ms}ms` : relayTag ? 'relay' : undefined
+
       return {
         id: g.tag,
         kind: 'group',
         kicker: g.tag,
-        title: g.selected || 'DIRECT',
-        subRight: shortProto(selNode?.type),
+        strategy: g.type || 'selector',
+        exitTitle: g.selected || 'DIRECT',
+        exitProto: shortProto(selNode?.type),
+        exitRegion: selNode?.region || '',
+        detourRelay: relayTag,
+        relayRttText,
         rttText: isError ? t(lang, 'timeout') : rtt > 0 ? `${rtt} ms` : '—',
         ledColor,
         history: selNode?.history_ms ?? [],
@@ -144,18 +190,21 @@ export const TopologyCanvas: React.FC<Props> = ({
         flowBytes,
         isError,
         group: g,
+        selectedNode: selNode,
       }
     })
 
     const directFlows = snapshot.recent_flows.filter(
       (f) => f.group === 'DIRECT' || f.exit === 'DIRECT',
     )
-    cards.push({
+    rows.push({
       id: 'DIRECT',
       kind: 'direct',
       kicker: 'DIRECT',
-      title: 'CN / LAN Bypass',
-      subRight: '',
+      strategy: 'bypass',
+      exitTitle: 'CN / LAN Bypass',
+      exitProto: '',
+      exitRegion: '',
       subBottom: tunnelNote,
       rttText: '6 ms',
       ledColor: 'var(--fg-3)',
@@ -165,40 +214,142 @@ export const TopologyCanvas: React.FC<Props> = ({
       isError: false,
     })
 
-    return cards
+    return rows
   }, [snapshot.groups, snapshot.recent_flows, nodeMap, tunnelNote, lang])
 
-  // Geometry calculations for crisp Railway x Vercel spatial layout
-  const cardW = 214
-  const groupCardH = 92
-  const directCardH = 82
-  const gapY = 30
-  const padY = 54
+  // Build Business Lanes (Col 2) from snapshot.lanes, with graceful fallback
+  const laneCards: LaneCardModel[] = useMemo(() => {
+    const rawLanes: LaneStatus[] =
+      snapshot.lanes && snapshot.lanes.length > 0
+        ? snapshot.lanes.filter((l) => l.outbound !== 'REJECT')
+        : groupRows.map((g) => ({
+            name: g.id === 'DIRECT' ? 'Domestic / LAN' : g.id,
+            outbound: g.id,
+            rule_count: 1,
+            matchers: g.id === 'DIRECT' ? ['geosite', 'ip_cidr'] : ['domain_suffix'],
+          }))
 
-  const cardLayouts = useMemo(() => {
-    let cursor = padY
-    return exitCards.map((c) => {
-      const h = c.kind === 'direct' ? directCardH : groupCardH
+    const mapped = rawLanes.slice(0, 8).map((lane, idx) => {
+      const targetGroupId = groupTagSet.has(lane.outbound) ? lane.outbound : 'DIRECT'
+      const sampleText =
+        lane.samples && lane.samples.length > 0
+          ? lane.samples.slice(0, 2).join(', ')
+          : lane.matchers?.slice(0, 2).join(' · ') || lane.outbound
+      const accentColor =
+        targetGroupId === 'AI'
+          ? 'var(--ai)'
+          : targetGroupId === 'DIRECT'
+            ? 'var(--fg-3)'
+            : 'var(--ok)'
+      return {
+        id: `lane:${lane.name}:${lane.outbound}:${idx}`,
+        lane,
+        targetGroupId,
+        subtitle: sampleText,
+        accentColor,
+      }
+    })
+    // Order lanes to match the vertical order of target policy groups so rails stay crossing-free
+    const groupOrder = new Map(groupRows.map((g, idx) => [g.id, idx]))
+    return mapped.sort((a, b) => (groupOrder.get(a.targetGroupId) ?? 99) - (groupOrder.get(b.targetGroupId) ?? 99))
+  }, [snapshot.lanes, groupRows, groupTagSet])
+
+  // 4-Column Geometry (viewBox width = 856)
+  const padTop = 52
+  const padBottom = 42
+  const groupCardH = 82
+  const directCardH = 74
+  const groupGapY = 22
+
+  const laneCardH = 48
+  const laneGapY = 12
+
+  const groupBlockH = groupRows.reduce(
+    (acc, r, i) => acc + (r.kind === 'direct' ? directCardH : groupCardH) + (i > 0 ? groupGapY : 0),
+    0,
+  )
+  const laneBlockH = laneCards.length * laneCardH + Math.max(0, laneCards.length - 1) * laneGapY
+  const contentH = Math.max(360, groupBlockH, laneBlockH)
+  const totalH = padTop + contentH + padBottom
+  const coreY = padTop + contentH / 2
+
+  const groupLayouts = useMemo(() => {
+    let cursor = padTop + (contentH - groupBlockH) / 2
+    return groupRows.map((row) => {
+      const h = row.kind === 'direct' ? directCardH : groupCardH
       const y = cursor
       const midY = y + h / 2
-      cursor += h + gapY
-      return { card: c, y, h, midY }
+      cursor += h + groupGapY
+      return { row, y, h, midY }
     })
-  }, [exitCards])
+  }, [groupRows, contentH, groupBlockH])
 
-  const totalH = Math.max(460, (cardLayouts[cardLayouts.length - 1]?.y ?? padY) + directCardH + padY + 32)
-  const firstMidY = cardLayouts[0]?.midY ?? totalH / 2
-  const lastMidY = cardLayouts[cardLayouts.length - 1]?.midY ?? totalH / 2
-  const coreY = (firstMidY + lastMidY) / 2
+  const groupMidYMap = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const gl of groupLayouts) m.set(gl.row.id, gl.midY)
+    return m
+  }, [groupLayouts])
 
-  const inspectedGroup = useMemo(
-    () => snapshot.groups.find((g) => g.tag === inspectId) ?? null,
-    [snapshot.groups, inspectId],
+  const laneLayouts = useMemo(() => {
+    let cursor = padTop + (contentH - laneBlockH) / 2
+    return laneCards.map((item) => {
+      const y = cursor
+      const midY = y + laneCardH / 2
+      cursor += laneCardH + laneGapY
+      return { item, y, h: laneCardH, midY }
+    })
+  }, [laneCards, contentH, laneBlockH])
+
+  // Full-path highlight calculation (hover takes precedence over selection)
+  const activeFocus = useMemo(() => {
+    if (hovered) return hovered
+    if (inspect?.kind === 'lane') {
+      const found = laneCards.find((l) => l.id === inspect.id)
+      if (found) return { kind: 'lane' as const, id: found.id, groupId: found.targetGroupId }
+    }
+    if (inspect?.kind === 'group') return { kind: 'group' as const, id: inspect.id }
+    if (inspect?.kind === 'core') return { kind: 'core' as const }
+    return null
+  }, [hovered, inspect, laneCards])
+
+  const isHoverFiltering = hovered !== null && hovered.kind !== 'core'
+  const isPathFiltered = activeFocus !== null && activeFocus.kind !== 'core'
+  const dimCardOpacity = isHoverFiltering ? 0.42 : 0.78
+  const topCardY = Math.min(
+    laneLayouts[0]?.y ?? padTop,
+    groupLayouts[0]?.y ?? padTop,
+    coreY - 58,
   )
+  const kickerY = Math.max(18, topCardY - 18)
+
+  const isLaneHighlighted = (laneId: string, targetGroupId: string) => {
+    if (!isPathFiltered) return true
+    if (activeFocus?.kind === 'lane') return activeFocus.id === laneId
+    if (activeFocus?.kind === 'group') return activeFocus.id === targetGroupId
+    return true
+  }
+
+  const isGroupHighlighted = (groupId: string) => {
+    if (!isPathFiltered) return true
+    if (activeFocus?.kind === 'lane') return activeFocus.groupId === groupId
+    if (activeFocus?.kind === 'group') return activeFocus.id === groupId
+    return true
+  }
+
+  // Inspector data
+  const inspectedGroup = useMemo(() => {
+    if (inspect?.kind !== 'group') return null
+    return snapshot.groups.find((g) => g.tag === inspect.id) ?? null
+  }, [snapshot.groups, inspect])
+
+  const inspectedLane = useMemo(() => {
+    if (inspect?.kind !== 'lane') return null
+    return laneCards.find((l) => l.id === inspect.id) ?? null
+  }, [laneCards, inspect])
 
   const inspectedFlows = useMemo(() => {
-    if (!inspectId) return []
-    if (inspectId === 'DIRECT') {
+    if (!inspect) return []
+    if (inspect.kind === 'group' && inspect.id === 'DIRECT') {
       return snapshot.recent_flows.filter((f) => f.group === 'DIRECT' || f.exit === 'DIRECT')
     }
     if (inspectedGroup) {
@@ -206,8 +357,18 @@ export const TopologyCanvas: React.FC<Props> = ({
         (f) => f.group === inspectedGroup.tag || (!f.group && f.exit === inspectedGroup.selected),
       )
     }
+    if (inspectedLane) {
+      return snapshot.recent_flows.filter(
+        (f) =>
+          f.group === inspectedLane.targetGroupId ||
+          (inspectedLane.lane.samples?.some(
+            (s) => f.host.includes(s) || (f.process && f.process.toLowerCase().includes(s.toLowerCase())),
+          ) ??
+            false),
+      )
+    }
     return snapshot.recent_flows
-  }, [inspectId, inspectedGroup, snapshot.recent_flows])
+  }, [inspect, inspectedGroup, inspectedLane, snapshot.recent_flows])
 
   const handleSelectOutbound = async (groupTag: string, outbound: string) => {
     const key = `${groupTag}:${outbound}`
@@ -219,6 +380,35 @@ export const TopologyCanvas: React.FC<Props> = ({
     }
   }
 
+  const handleRemoveLane = async (lane: LaneStatus) => {
+    setRemovingLane(true)
+    setDrawerError(null)
+    try {
+      const res = await api.editTopologyLane({
+        action: 'delete',
+        lane: lane.name,
+        outbound: lane.outbound,
+        scene_only: lane.scene_only,
+      })
+      if (!res.applied) {
+        setDrawerError(res.error || t(lang, 'validationFailed'))
+        return
+      }
+      setInspect(null)
+      await onRefresh()
+    } catch (e) {
+      setDrawerError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setRemovingLane(false)
+    }
+  }
+
+  const openEditModal = (tab: EditModalTab, nodeTag?: string) => {
+    setEditModalTab(tab)
+    setEditModalNodeTag(nodeTag)
+    setEditModalOpen(true)
+  }
+
   const coreSubText = snapshot.tun_enabled
     ? `TUN · ${snapshot.tun_address.split('/')[0]}`
     : `Proxy · :${snapshot.mixed_port || 17890}`
@@ -227,10 +417,10 @@ export const TopologyCanvas: React.FC<Props> = ({
 
   return (
     <div className="flex-1 flex relative overflow-hidden spatial-grid min-h-0">
-      {/* Main Interactive Spatial Canvas */}
+      {/* Main 4-Layer Spatial Canvas */}
       <div
-        className="flex-1 relative flex items-center justify-center px-7 py-6 pb-16 overflow-hidden min-w-0"
-        onClick={() => setInspectId(null)}
+        className="flex-1 relative flex items-center justify-center px-6 py-5 pb-16 overflow-hidden min-w-0"
+        onClick={() => setInspect(null)}
       >
         {/* Floating Action Error Toast */}
         {actionError && (
@@ -249,10 +439,10 @@ export const TopologyCanvas: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Spatial Topology SVG */}
+        {/* 4-Layer Spatial Topology SVG */}
         <svg
-          viewBox={`0 0 700 ${totalH}`}
-          className="w-full h-full max-w-[780px] max-h-[600px] block select-none overflow-visible"
+          viewBox={`0 0 856 ${totalH}`}
+          className="w-full h-full max-w-[920px] max-h-[620px] block select-none overflow-visible"
         >
           <defs>
             <filter id="vane-card-shadow" x="-15%" y="-15%" width="130%" height="145%">
@@ -264,202 +454,170 @@ export const TopologyCanvas: React.FC<Props> = ({
             </filter>
           </defs>
 
-          {/* Rail: HOST -> CORE */}
-          <path
-            d={`M 168 ${coreY} L 246 ${coreY}`}
-            fill="none"
-            stroke="var(--fg)"
-            strokeOpacity="0.22"
-            strokeWidth="1.5"
-          />
-          <circle cx="206" cy={coreY} r="2.5" fill="var(--fg)" fillOpacity="0.8" />
+          {/* Subtle Column Kickers */}
+          {[
+            { x: 16, label: t(lang, 'colEntry') },
+            { x: 218, label: t(lang, 'colLanes') },
+            { x: 418, label: t(lang, 'colGroups') },
+            { x: 632, label: t(lang, 'colExits') },
+          ].map((col) => (
+            <text
+              key={col.x}
+              x={col.x + 2}
+              y={kickerY}
+              fontSize="9.5"
+              fontWeight="600"
+              fill="var(--fg-3)"
+              letterSpacing="0.08em"
+            >
+              {col.label.toUpperCase()}
+            </text>
+          ))}
 
-          {/* Rails: CORE -> Exit Cards */}
-          {cardLayouts.map(({ card, midY }) => {
-            const isSel = inspectId === card.id
-            const isHov = hoveredId === card.id
-            const isActive = isSel || isHov
-            const isDirect = card.kind === 'direct'
+          {/* RAILS 1: ENTRY/CORE (168, coreY) -> LANES (218, lane.midY) */}
+          {laneLayouts.map(({ item, midY }) => {
+            const hi = isLaneHighlighted(item.id, item.targetGroupId)
             const dPath =
-              Math.abs(midY - coreY) < 4
-                ? `M 386 ${coreY} L 466 ${midY}`
-                : `M 386 ${coreY} C 426 ${coreY}, 424 ${midY}, 466 ${midY}`
-
-            const formatConnCount = (n: number) =>
-              lang === 'zh' ? `${n} 连接` : `${n} ${n === 1 ? 'conn' : 'conns'}`
-
-            const labelText = isDirect
-              ? 'bypass'
-              : card.flowCount > 0
-                ? formatConnCount(card.flowCount)
-                : card.flowBytes > 0
-                  ? formatBytes(card.flowBytes)
-                  : ''
-
-            // Position badge cleanly in open whitespace without overlapping sibling bezier curves
-            const isFlat = Math.abs(midY - coreY) < 4
-            const badgeX = isFlat ? 434 : 422
-            const badgeY = isFlat
-              ? midY - 10
-              : midY < coreY
-                ? midY - 10
-                : midY + 14
-
+              Math.abs(midY - coreY) < 3
+                ? `M 168 ${coreY} L 218 ${midY}`
+                : `M 168 ${coreY} C 194 ${coreY}, 192 ${midY}, 218 ${midY}`
             return (
-              <g key={`rail-${card.id}`}>
+              <path
+                key={`rail-c2l-${item.id}`}
+                d={dPath}
+                fill="none"
+                stroke={hi ? 'var(--fg)' : 'var(--fg-3)'}
+                strokeOpacity={hi ? (isPathFiltered ? 0.85 : 0.35) : 0.14}
+                strokeWidth={hi && isPathFiltered ? 1.65 : 1.2}
+                strokeDasharray={item.targetGroupId === 'DIRECT' ? '3 3' : undefined}
+              />
+            )
+          })}
+
+          {/* RAILS 2: LANES (368, lane.midY) -> POLICY GROUPS (418, group.midY) */}
+          {laneLayouts.map(({ item, midY }) => {
+            const targetY = groupMidYMap.get(item.targetGroupId) ?? coreY
+            const hi = isLaneHighlighted(item.id, item.targetGroupId)
+            const isDirect = item.targetGroupId === 'DIRECT'
+            const dPath =
+              Math.abs(midY - targetY) < 3
+                ? `M 368 ${midY} L 418 ${targetY}`
+                : `M 368 ${midY} C 394 ${midY}, 392 ${targetY}, 418 ${targetY}`
+            return (
+              <g key={`rail-l2g-${item.id}`}>
                 <path
                   d={dPath}
                   fill="none"
-                  stroke={isSel ? 'var(--fg)' : isDirect ? 'var(--line-strong)' : 'var(--fg-3)'}
-                  strokeOpacity={isSel ? 1 : isHov ? 0.85 : isDirect ? 0.9 : 0.55}
-                  strokeWidth={isSel ? 1.75 : isHov ? 1.55 : 1.35}
-                  strokeDasharray={isDirect ? '4 4' : undefined}
+                  stroke={hi ? 'var(--fg)' : 'var(--fg-3)'}
+                  strokeOpacity={hi ? (isPathFiltered ? 0.92 : 0.42) : 0.14}
+                  strokeWidth={hi && isPathFiltered ? 1.7 : 1.25}
+                  strokeDasharray={isDirect ? '3 3' : undefined}
                 />
-                {!isDirect && !card.isError && (isSel || snapshot.active_conns > 0) && (
+                {hi && isPathFiltered && !isDirect && (
                   <path
                     d={dPath}
                     fill="none"
-                    stroke={isSel ? 'var(--ok)' : 'var(--fg)'}
-                    strokeWidth={isSel ? 2.2 : 1.6}
-                    strokeOpacity={isSel ? 0.9 : 0.35}
+                    stroke={item.accentColor}
+                    strokeWidth="2"
+                    strokeOpacity="0.8"
                     className="rail-pulse"
                   />
-                )}
-                {labelText && isActive && !isDirect && (
-                  <g>
-                    <rect
-                      x={badgeX - 30}
-                      y={badgeY - 9}
-                      width="60"
-                      height="18"
-                      rx="5"
-                      fill="var(--bg-canvas)"
-                      stroke="var(--line-strong)"
-                      strokeWidth="0.8"
-                    />
-                    <text
-                      x={badgeX}
-                      y={badgeY + 3}
-                      textAnchor="middle"
-                      fontSize="9.5"
-                      fontWeight="600"
-                      fill="var(--fg)"
-                      className="mono"
-                    >
-                      {labelText}
-                    </text>
-                  </g>
-                )}
-                {labelText && (!isActive || isDirect) && (
-                  <text
-                    x={badgeX}
-                    y={badgeY + 2}
-                    textAnchor="middle"
-                    fontSize="9.5"
-                    fill="var(--fg-3)"
-                    className="mono"
-                  >
-                    {labelText}
-                  </text>
                 )}
               </g>
             )
           })}
 
-          {/* CARD 1: HOST */}
-          <g filter="url(#vane-card-shadow)">
-            <rect
-              x="16"
-              y={coreY - 38}
-              width="152"
-              height="76"
-              rx="12"
-              fill="var(--bg-surface)"
-              stroke="var(--line-strong)"
-              strokeWidth="1"
-            />
-          </g>
-          <text
-            x="32"
-            y={coreY - 16}
-            fontSize="10"
-            fontWeight="600"
-            fill="var(--fg-3)"
-            letterSpacing="0.06em"
-          >
-            {t(lang, 'hostLabel').toUpperCase()}
-          </text>
-          <text x="32" y={coreY + 4} fontSize="13.5" fontWeight="600" fill="var(--fg)">
-            {lang === 'zh' ? '本机 Mac' : 'This Mac'}
-          </text>
-          <text x="32" y={coreY + 22} fontSize="11" fill="var(--fg-2)" className="mono">
-            {truncateLabel(hostSubText, 20)}
-          </text>
-          {/* Physical Port Dot */}
-          <circle
-            cx="168"
-            cy={coreY}
-            r="3.5"
-            fill="var(--bg-surface)"
-            stroke="var(--fg-3)"
-            strokeWidth="1.4"
-          />
+          {/* RAILS 3: POLICY GROUPS (582, midY) -> ACTIVE EXITS (632, midY) */}
+          {groupLayouts.map(({ row, midY }) => {
+            const hi = isGroupHighlighted(row.id)
+            const isDirect = row.kind === 'direct'
+            const dPath = `M 582 ${midY} L 632 ${midY}`
+            return (
+              <g key={`rail-g2e-${row.id}`}>
+                <path
+                  d={dPath}
+                  fill="none"
+                  stroke={hi ? 'var(--fg)' : 'var(--fg-3)'}
+                  strokeOpacity={hi ? (isPathFiltered ? 0.95 : 0.5) : 0.16}
+                  strokeWidth={hi && isPathFiltered ? 1.75 : 1.3}
+                  strokeDasharray={isDirect ? '4 4' : undefined}
+                />
+                {!isDirect && !row.isError && hi && (isPathFiltered || snapshot.active_conns > 0) && (
+                  <path
+                    d={dPath}
+                    fill="none"
+                    stroke={row.ledColor}
+                    strokeWidth={isPathFiltered ? 2.1 : 1.6}
+                    strokeOpacity={isPathFiltered ? 0.9 : 0.35}
+                    className="rail-pulse"
+                  />
+                )}
+              </g>
+            )
+          })}
 
-          {/* CARD 2: CORE (sing-box monolith) */}
+          {/* COL 1: ENTRY / CORE MONOLITH */}
           <g
             style={{ cursor: 'pointer' }}
             onClick={(e) => {
               e.stopPropagation()
-              setInspectId(inspectId === 'CORE' ? null : 'CORE')
+              setInspect(inspect?.kind === 'core' ? null : { kind: 'core' })
             }}
-            onMouseEnter={() => setHoveredId('CORE')}
-            onMouseLeave={() => setHoveredId(null)}
+            onMouseEnter={() => setHovered({ kind: 'core' })}
+            onMouseLeave={() => setHovered(null)}
           >
-            <g filter={inspectId === 'CORE' ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
+            <g filter={inspect?.kind === 'core' ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
               <rect
-                x="246"
-                y={coreY - 42}
-                width="140"
-                height="84"
-                rx="12"
+                x="16"
+                y={coreY - 58}
+                width="152"
+                height="116"
+                rx="13"
                 fill="var(--core-bg)"
-                stroke={inspectId === 'CORE' ? 'var(--ok)' : 'var(--line-strong)'}
-                strokeWidth={inspectId === 'CORE' ? 1.5 : 0.8}
+                stroke={inspect?.kind === 'core' ? 'var(--ok)' : 'var(--line-strong)'}
+                strokeWidth={inspect?.kind === 'core' ? 1.5 : 0.9}
               />
             </g>
             <circle
-              cx="263"
-              cy={coreY - 20}
+              cx="32"
+              cy={coreY - 37}
               r="3"
               fill={snapshot.mode === 'sing-box' ? 'var(--ok)' : 'var(--fg-3)'}
             />
             <text
-              x="274"
-              y={coreY - 16}
-              fontSize="10"
+              x="42"
+              y={coreY - 33}
+              fontSize="9.5"
               fontWeight="600"
               fill="var(--core-kicker)"
               letterSpacing="0.06em"
             >
-              {t(lang, 'coreLabel').toUpperCase()}
+              {truncateLabel(snapshot.scene_name || 'Home', 14).toUpperCase()}
             </text>
-            <text x="260" y={coreY + 6} fontSize="14" fontWeight="600" fill="var(--core-fg)">
+            <text x="30" y={coreY - 10} fontSize="14.5" fontWeight="600" fill="var(--core-fg)">
               {snapshot.mode}
             </text>
-            <text x="260" y={coreY + 25} fontSize="10.5" fill="var(--core-sub)" className="mono">
-              {truncateLabel(coreSubText, 18)}
+            <text x="30" y={coreY + 9} fontSize="10.5" fill="var(--core-sub)" className="mono">
+              {truncateLabel(coreSubText, 20)}
             </text>
-            {/* Physical Ports */}
-            <circle
-              cx="246"
-              cy={coreY}
-              r="3.5"
-              fill="var(--core-bg)"
-              stroke="var(--core-port-stroke)"
-              strokeWidth="1.4"
+            <text x="30" y={coreY + 26} fontSize="10" fill="var(--core-kicker)" className="mono">
+              {truncateLabel(hostSubText, 20)}
+            </text>
+            {/* Coexist Tunnel Micro-Badge */}
+            <rect
+              x="28"
+              y={coreY + 35}
+              width="128"
+              height="16"
+              rx="4"
+              fill="rgba(255,255,255,0.06)"
             />
+            <text x="34" y={coreY + 46} fontSize="9" fill="var(--core-sub)" className="mono">
+              {truncateLabel(tunnelNote, 20)}
+            </text>
+            {/* Right Port Dot */}
             <circle
-              cx="386"
+              cx="168"
               cy={coreY}
               r="3.5"
               fill="var(--core-bg)"
@@ -468,102 +626,336 @@ export const TopologyCanvas: React.FC<Props> = ({
             />
           </g>
 
-          {/* EXIT CARDS (Policy Groups + DIRECT) */}
-          {cardLayouts.map(({ card, y, h, midY }) => {
-            const isSel = inspectId === card.id
-            const isHov = hoveredId === card.id
-            const isDirect = card.kind === 'direct'
-            const sparkPath =
-              !isDirect && !card.isError
-                ? buildSmoothSparkPath(card.history, 482, y + 73, 182, 11)
-                : ''
-
+          {/* COL 2: BUSINESS LANES */}
+          {laneLayouts.map(({ item, y, h, midY }) => {
+            const isSel = inspect?.kind === 'lane' && inspect.id === item.id
+            const hi = isLaneHighlighted(item.id, item.targetGroupId)
             return (
               <g
-                key={card.id}
-                style={{ cursor: 'pointer' }}
-                onMouseEnter={() => setHoveredId(card.id)}
-                onMouseLeave={() => setHoveredId(null)}
+                key={item.id}
+                style={{ cursor: 'pointer', opacity: hi ? 1 : dimCardOpacity }}
+                onMouseEnter={() =>
+                  setHovered({ kind: 'lane', id: item.id, groupId: item.targetGroupId })
+                }
+                onMouseLeave={() => setHovered(null)}
                 onClick={(e) => {
                   e.stopPropagation()
-                  setInspectId(isSel ? null : card.id)
+                  setDrawerError(null)
+                  setInspect(isSel ? null : { kind: 'lane', id: item.id })
                 }}
               >
                 <g filter={isSel ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
                   <rect
-                    x="466"
+                    x="218"
                     y={y}
-                    width={cardW}
+                    width="150"
                     height={h}
-                    rx="12"
+                    rx="10"
                     fill="var(--bg-surface)"
-                    stroke={isSel ? 'var(--fg)' : isHov ? 'var(--fg-3)' : 'var(--line-strong)'}
+                    stroke={isSel ? 'var(--fg)' : hi && isPathFiltered ? 'var(--fg-3)' : 'var(--line-strong)'}
+                    strokeWidth={isSel ? 1.45 : 1}
+                  />
+                </g>
+                {/* Left & Right Ports */}
+                <circle
+                  cx="218"
+                  cy={midY}
+                  r="2.8"
+                  fill={isSel ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  strokeWidth="1.2"
+                />
+                <circle
+                  cx="368"
+                  cy={midY}
+                  r="2.8"
+                  fill={isSel ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  strokeWidth="1.2"
+                />
+                {/* Lane Title + Rule Count */}
+                <circle cx="232" cy={y + 18} r="2.6" fill={item.accentColor} />
+                <text
+                  x="241"
+                  y={y + 21}
+                  fontSize="12"
+                  fontWeight="600"
+                  fill="var(--fg)"
+                  letterSpacing="-0.01em"
+                >
+                  {truncateLabel(item.lane.name, 13)}
+                </text>
+                <text
+                  x="357"
+                  y={y + 21}
+                  textAnchor="end"
+                  fontSize="10"
+                  fill="var(--fg-3)"
+                  className="mono"
+                >
+                  {item.lane.scene_only ? `★ ${item.lane.rule_count}` : `${item.lane.rule_count}`}
+                </text>
+                {/* Matcher / Sample Subline */}
+                <text x="230" y={y + 37} fontSize="10" fill="var(--fg-3)" className="mono">
+                  {truncateLabel(item.subtitle, 20)}
+                </text>
+              </g>
+            )
+          })}
+
+          {/* COL 3: POLICY GROUPS & DIRECT */}
+          {groupLayouts.map(({ row, y, h, midY }) => {
+            const isSel = inspect?.kind === 'group' && inspect.id === row.id
+            const hi = isGroupHighlighted(row.id)
+            const isDirect = row.kind === 'direct'
+            const flowLabel =
+              row.flowCount > 0
+                ? `${row.flowCount} ${t(lang, 'conns')}`
+                : row.flowBytes > 0
+                  ? formatBytes(row.flowBytes)
+                  : isDirect
+                    ? 'bypass'
+                    : 'idle'
+
+            return (
+              <g
+                key={`grp-${row.id}`}
+                style={{ cursor: 'pointer', opacity: hi ? 1 : dimCardOpacity }}
+                onMouseEnter={() => setHovered({ kind: 'group', id: row.id })}
+                onMouseLeave={() => setHovered(null)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setDrawerError(null)
+                  setInspect(isSel ? null : { kind: 'group', id: row.id })
+                }}
+              >
+                <g filter={isSel ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
+                  <rect
+                    x="418"
+                    y={y}
+                    width="164"
+                    height={h}
+                    rx="11"
+                    fill="var(--bg-surface)"
+                    stroke={isSel ? 'var(--fg)' : hi && isPathFiltered ? 'var(--fg-3)' : 'var(--line-strong)'}
+                    strokeWidth={isSel ? 1.45 : 1}
+                  />
+                </g>
+                <circle
+                  cx="418"
+                  cy={midY}
+                  r="3"
+                  fill={isSel ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  strokeWidth="1.3"
+                />
+                <circle
+                  cx="582"
+                  cy={midY}
+                  r="3"
+                  fill={isSel ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  strokeWidth="1.3"
+                />
+
+                {/* Top Row: LED + Group Tag + Strategy Badge */}
+                <circle cx="434" cy={y + 21} r="3" fill={row.ledColor} />
+                <text
+                  x="443"
+                  y={y + 25}
+                  fontSize="12"
+                  fontWeight="600"
+                  fill="var(--fg)"
+                  letterSpacing="0.02em"
+                >
+                  {truncateLabel(row.kicker, 10)}
+                </text>
+                <text
+                  x="570"
+                  y={y + 24}
+                  textAnchor="end"
+                  fontSize="9.5"
+                  fill="var(--fg-3)"
+                  className="mono"
+                >
+                  {row.strategy}
+                </text>
+
+                {/* Middle: Current Selected Target */}
+                <text
+                  x="432"
+                  y={y + 46}
+                  fontSize="11.5"
+                  fontWeight="500"
+                  fill="var(--fg-2)"
+                  className="mono"
+                >
+                  → {truncateLabel(row.exitTitle, 16)}
+                </text>
+
+                {/* Bottom: Flow Telemetry */}
+                <text x="432" y={y + h - 12} fontSize="10" fill="var(--fg-3)" className="mono">
+                  {flowLabel}
+                  {row.group ? ` · ${row.group.outbounds.length} ${t(lang, 'nodesUnit')}` : ''}
+                </text>
+              </g>
+            )
+          })}
+
+          {/* COL 4: ACTIVE EXITS & TWO-SEGMENT DETOUR CAPSULES */}
+          {groupLayouts.map(({ row, y, h, midY }) => {
+            const isSel = inspect?.kind === 'group' && inspect.id === row.id
+            const hi = isGroupHighlighted(row.id)
+            const isDirect = row.kind === 'direct'
+            const isChained = Boolean(row.detourRelay)
+            const sparkPath =
+              !isDirect && !row.isError
+                ? buildSmoothSparkPath(row.history, 646, y + h - 13, 178, 10)
+                : ''
+
+            return (
+              <g
+                key={`exit-${row.id}`}
+                style={{ cursor: 'pointer', opacity: hi ? 1 : dimCardOpacity }}
+                onMouseEnter={() => setHovered({ kind: 'group', id: row.id })}
+                onMouseLeave={() => setHovered(null)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setDrawerError(null)
+                  setInspect(isSel ? null : { kind: 'group', id: row.id })
+                }}
+              >
+                <g filter={isSel ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
+                  <rect
+                    x="632"
+                    y={y}
+                    width="208"
+                    height={h}
+                    rx="11"
+                    fill="var(--bg-surface)"
+                    stroke={isSel ? 'var(--fg)' : hi && isPathFiltered ? 'var(--fg-3)' : 'var(--line-strong)'}
                     strokeWidth={isSel ? 1.45 : 1}
                   />
                 </g>
 
-                {/* Left Physical Port Dot */}
                 <circle
-                  cx="466"
+                  cx="632"
                   cy={midY}
-                  r="3.5"
+                  r="3.2"
                   fill={isSel ? 'var(--fg)' : 'var(--bg-surface)'}
                   stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
-                  strokeWidth="1.4"
+                  strokeWidth="1.3"
                 />
 
-                {/* Top Row: Status LED + Group Tag + RTT */}
-                <circle cx="484" cy={y + 22} r="3" fill={card.ledColor} />
+                {/* Top Row: LED + Region/Proto or CHAIN kicker + RTT */}
+                <circle cx="648" cy={y + 20} r="2.8" fill={row.ledColor} />
                 <text
-                  x="494"
-                  y={y + 26}
-                  fontSize="10"
+                  x="657"
+                  y={y + 24}
+                  fontSize="9.5"
                   fontWeight="600"
-                  fill={isSel ? 'var(--fg-2)' : 'var(--fg-3)'}
-                  letterSpacing="0.07em"
-                >
-                  {card.kicker}
-                </text>
-                <text
-                  x="664"
-                  y={y + 26}
-                  textAnchor="end"
-                  fontSize="12"
-                  fontWeight={isSel ? '600' : '500'}
-                  fill={card.isError ? 'var(--err)' : isSel ? 'var(--fg)' : 'var(--fg-2)'}
+                  fill="var(--fg-3)"
+                  letterSpacing="0.06em"
                   className="mono"
                 >
-                  {card.rttText}
+                  {isChained
+                    ? 'CHAIN'
+                    : isDirect
+                      ? 'LOCAL'
+                      : [row.exitRegion, row.exitProto].filter(Boolean).join(' · ').toUpperCase() || 'EXIT'}
+                </text>
+                <text
+                  x="826"
+                  y={y + 24}
+                  textAnchor="end"
+                  fontSize="11.5"
+                  fontWeight={isSel ? '600' : '500'}
+                  fill={row.isError ? 'var(--err)' : isSel ? 'var(--fg)' : 'var(--fg-2)'}
+                  className="mono"
+                >
+                  {row.rttText}
                 </text>
 
-                {/* Middle Row: Active Exit Name + Short Protocol */}
-                <text
-                  x="482"
-                  y={y + 50}
-                  fontSize={isDirect ? '14' : '15'}
-                  fontWeight={isDirect ? '500' : '600'}
-                  fill={isSel ? 'var(--fg)' : isDirect ? 'var(--fg-2)' : 'var(--fg)'}
-                  letterSpacing="-0.02em"
-                >
-                  {truncateLabel(card.title, 18)}
-                </text>
-                {card.subRight && (
+                {/* Middle Row: Two-Segment Detour Capsule OR Standard Exit Title */}
+                {isChained ? (
+                  <g>
+                    {/* Relay Hop Pill */}
+                    <rect
+                      x="645"
+                      y={y + 33}
+                      width="80"
+                      height="24"
+                      rx="6"
+                      fill="var(--bg-canvas)"
+                      stroke="var(--line-strong)"
+                      strokeWidth="0.9"
+                    />
+                    <text
+                      x="651"
+                      y={y + 44}
+                      fontSize="9.5"
+                      fontWeight="600"
+                      fill="var(--fg-2)"
+                      className="mono"
+                    >
+                      {truncateLabel(row.detourRelay || '', 10)}
+                    </text>
+                    <text x="651" y={y + 53} fontSize="8" fill="var(--fg-3)" className="mono">
+                      {row.relayRttText || 'relay'}
+                    </text>
+
+                    {/* Detour Bridge Hairline Arrow */}
+                    <path
+                      d={`M 728 ${y + 45} L 741 ${y + 45} M 737.5 ${y + 42} L 741 ${y + 45} L 737.5 ${y + 48}`}
+                      fill="none"
+                      stroke="var(--fg-3)"
+                      strokeWidth="1.25"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+
+                    {/* Landing Exit Pill */}
+                    <rect
+                      x="745"
+                      y={y + 33}
+                      width="82"
+                      height="24"
+                      rx="6"
+                      fill="var(--bg-subtle)"
+                      stroke="var(--fg-3)"
+                      strokeWidth="0.9"
+                    />
+                    <text
+                      x="751"
+                      y={y + 44}
+                      fontSize="9.5"
+                      fontWeight="600"
+                      fill="var(--fg)"
+                      className="mono"
+                    >
+                      {truncateLabel(row.exitTitle, 10)}
+                    </text>
+                    <text x="751" y={y + 53} fontSize="8" fill="var(--fg-3)" className="mono">
+                      {[row.exitRegion, row.exitProto].filter(Boolean).join('·') || 'exit'}
+                    </text>
+                  </g>
+                ) : (
                   <text
-                    x="664"
-                    y={y + 49}
-                    textAnchor="end"
-                    fontSize="10.5"
-                    fill="var(--fg-3)"
-                    className="mono"
+                    x="646"
+                    y={y + 47}
+                    fontSize={isDirect ? '13.5' : '14.5'}
+                    fontWeight={isDirect ? '500' : '600'}
+                    fill={isDirect ? 'var(--fg-2)' : 'var(--fg)'}
+                    letterSpacing="-0.02em"
                   >
-                    {card.subRight}
+                    {truncateLabel(row.exitTitle, 18)}
                   </text>
                 )}
 
-                {/* Bottom Row: Subtle Embedded Sparkline or Direct Bypass Note */}
+                {/* Bottom Row: Sparkline or Direct Bypass Note */}
                 {isDirect ? (
-                  <text x="482" y={y + 67} fontSize="10.5" fill="var(--fg-3)" className="mono">
-                    {truncateLabel(card.subBottom || 'LAN · Private', 26)}
+                  <text x="646" y={y + h - 11} fontSize="10" fill="var(--fg-3)" className="mono">
+                    {truncateLabel(row.subBottom || 'LAN · Private', 26)}
                   </text>
                 ) : (
                   sparkPath && (
@@ -571,7 +963,7 @@ export const TopologyCanvas: React.FC<Props> = ({
                       d={sparkPath}
                       fill="none"
                       stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
-                      strokeOpacity={isSel ? 0.3 : 0.45}
+                      strokeOpacity={isSel ? 0.32 : 0.45}
                       strokeWidth="1.35"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -594,7 +986,7 @@ export const TopologyCanvas: React.FC<Props> = ({
           <span>↑ {formatBytesPerSec(snapshot.up_bps)}</span>
         </div>
 
-        {/* Floating Bottom-Center Mode Controls Capsule */}
+        {/* Floating Bottom-Center Mode & Quick Edit Controls Capsule */}
         <div
           className="absolute left-1/2 -translate-x-1/2 bottom-4 h-[34px] px-1.5 rounded-[10px] border border-[var(--line-strong)] bg-[var(--bg-glass)] backdrop-blur-md flex items-center gap-1"
           style={{ boxShadow: '0 6px 20px rgba(0,0,0,0.06)' }}
@@ -641,29 +1033,53 @@ export const TopologyCanvas: React.FC<Props> = ({
             <RotateCwIcon size={12} strokeWidth={2} className={benching ? 'animate-spin' : ''} />
             <span>{benching ? t(lang, 'testing') : t(lang, 'testShort')}</span>
           </button>
+
+          <span className="w-[1px] h-3.5 bg-[var(--line-strong)] mx-0.5" />
+
+          <button
+            type="button"
+            onClick={() => openEditModal('lane')}
+            className="h-6 px-2 rounded-[7px] text-[11.5px] font-medium text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors whitespace-nowrap"
+          >
+            {t(lang, 'addLaneBtn')}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openEditModal('detour')}
+            className="h-6 px-2 rounded-[7px] text-[11.5px] font-medium text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors whitespace-nowrap"
+          >
+            {t(lang, 'chainBtn')}
+          </button>
         </div>
       </div>
 
       {/* Right On-Demand Slide-Over Inspector Drawer */}
-      {inspectId && (
-        <aside className="w-[276px] h-full shrink-0 border-l border-[var(--line)] bg-[var(--bg-drawer)] backdrop-blur-xl flex flex-col z-10 overflow-hidden vane-drawer-in">
+      {inspect && (
+        <aside className="w-[278px] h-full shrink-0 border-l border-[var(--line)] bg-[var(--bg-drawer)] backdrop-blur-xl flex flex-col z-10 overflow-hidden vane-drawer-in">
           {/* Drawer Header */}
           <div className="px-[18px] py-4 border-b border-[var(--line)] flex items-center justify-between gap-2 shrink-0">
             <div className="min-w-0">
               <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-3)]">
-                {inspectId === 'CORE'
+                {inspect.kind === 'core'
                   ? t(lang, 'coreLabel')
-                  : inspectId === 'DIRECT'
-                    ? t(lang, 'bypassLabel')
-                    : t(lang, 'policyGroup')}
+                  : inspect.kind === 'lane'
+                    ? t(lang, 'laneLabel')
+                    : inspect.id === 'DIRECT'
+                      ? t(lang, 'bypassLabel')
+                      : t(lang, 'policyGroup')}
               </div>
               <div className="text-[15px] font-semibold text-[var(--fg)] mt-0.5 truncate">
-                {inspectId === 'CORE' ? snapshot.mode : inspectId}
+                {inspect.kind === 'core'
+                  ? snapshot.mode
+                  : inspect.kind === 'lane'
+                    ? inspectedLane?.lane.name || ''
+                    : inspect.id}
               </div>
             </div>
             <button
               type="button"
-              onClick={() => setInspectId(null)}
+              onClick={() => setInspect(null)}
               aria-label="Close inspector"
               className="w-6 h-6 rounded-md inline-flex items-center justify-center text-[var(--fg-3)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors shrink-0"
             >
@@ -673,8 +1089,125 @@ export const TopologyCanvas: React.FC<Props> = ({
 
           {/* Drawer Body */}
           <div className="flex-1 overflow-y-auto min-h-0">
+            {drawerError && (
+              <div className="mx-[18px] mt-3 px-2.5 py-2 rounded-lg border border-[var(--err)] text-[11px] mono text-[var(--err)]">
+                {drawerError}
+              </div>
+            )}
+
+            {/* Case 0: Business Lane Inspector */}
+            {inspect.kind === 'lane' && inspectedLane && (
+              <>
+                <div className="px-[18px] py-3.5 border-b border-[var(--line)] space-y-2.5 text-[12px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--fg-3)]">{t(lang, 'targetGroupLabel')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setInspect({ kind: 'group', id: inspectedLane.targetGroupId })}
+                      className="mono font-semibold text-[var(--fg)] hover:underline cursor-pointer"
+                    >
+                      → {inspectedLane.lane.outbound}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--fg-3)]">{t(lang, 'matchersLabel')}</span>
+                    <span className="mono text-[var(--fg-2)]">
+                      {inspectedLane.lane.rule_count} {t(lang, 'rulesUnit')}
+                    </span>
+                  </div>
+                  {inspectedLane.lane.scene_only && (
+                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[10.5px] mono text-[var(--fg-2)]">
+                      ★ {t(lang, 'sceneOnly')} ({snapshot.scene_name})
+                    </div>
+                  )}
+                  {inspectedLane.lane.matchers && inspectedLane.lane.matchers.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {inspectedLane.lane.matchers.map((m) => (
+                        <span
+                          key={m}
+                          className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--line)] text-[10px] mono text-[var(--fg-2)]"
+                        >
+                          {m}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {inspectedLane.lane.samples && inspectedLane.lane.samples.length > 0 && (
+                    <div className="pt-1 space-y-1">
+                      {inspectedLane.lane.samples.map((s) => (
+                        <div
+                          key={s}
+                          className="text-[11px] mono text-[var(--fg)] bg-[var(--bg-canvas)] px-2 py-1 rounded border border-[var(--line)] truncate"
+                        >
+                          {s}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="pt-2 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onOpenConfig}
+                      className="flex-1 h-7 rounded-lg border border-[var(--line-strong)] text-[11.5px] font-medium text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                    >
+                      {t(lang, 'openConfig')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={removingLane}
+                      onClick={() => void handleRemoveLane(inspectedLane.lane)}
+                      className="h-7 px-2.5 rounded-lg border border-[var(--line-strong)] text-[11.5px] font-medium text-[var(--err)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors disabled:opacity-50"
+                    >
+                      {t(lang, 'removeLane')}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Traffic for this Lane */}
+                <div className="px-[18px] py-3.5">
+                  <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--fg-3)] mb-2.5">
+                    <span>{t(lang, 'liveTraffic')}</span>
+                    <span className="mono font-normal normal-case">
+                      {inspectedFlows.length} {t(lang, 'conns')}
+                    </span>
+                  </div>
+                  {inspectedFlows.length === 0 ? (
+                    <div className="py-3 text-[11.5px] text-[var(--fg-3)] mono">
+                      {t(lang, 'noActiveFlows')}
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {inspectedFlows.slice(0, 8).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => onTraceDomain(f.host)}
+                          className="w-full flex items-baseline justify-between gap-2 text-left group cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[12px] mono text-[var(--fg)] group-hover:underline truncate">
+                              {f.host}
+                            </div>
+                            <div className="text-[10.5px] mono text-[var(--fg-3)] truncate mt-0.5">
+                              {f.process || f.rule || f.exit}
+                            </div>
+                          </div>
+                          <span className="mono text-[11px] text-[var(--fg-2)] shrink-0">
+                            {f.latency_ms > 0
+                              ? `${f.latency_ms} ms`
+                              : formatBytes(f.upload_bytes + f.download_bytes)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
             {/* Case A: Policy Group Inspector */}
-            {inspectedGroup && (
+            {inspect.kind === 'group' && inspectedGroup && (
               <>
                 <div className="px-[18px] py-3.5 border-b border-[var(--line)]">
                   <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--fg-3)] mb-2.5">
@@ -704,7 +1237,7 @@ export const TopologyCanvas: React.FC<Props> = ({
                           type="button"
                           disabled={switchingKey !== null}
                           onClick={() => void handleSelectOutbound(inspectedGroup.tag, outTag)}
-                          className="w-[calc(100%+20px)] -mx-2.5 h-[34px] px-2.5 rounded-lg flex items-center justify-between gap-2 text-left text-[12.5px] cursor-pointer transition-colors disabled:opacity-60"
+                          className="w-[calc(100%+20px)] -mx-2.5 min-h-[34px] py-1 px-2.5 rounded-lg flex items-center justify-between gap-2 text-left text-[12.5px] cursor-pointer transition-colors disabled:opacity-60"
                           style={{
                             background: isSel ? 'var(--bg-subtle)' : 'transparent',
                             color: isSel ? 'var(--fg)' : 'var(--fg-2)',
@@ -722,7 +1255,14 @@ export const TopologyCanvas: React.FC<Props> = ({
                                 {node?.region || '··'}
                               </span>
                             )}
-                            <span className="truncate">{outTag}</span>
+                            <span className="min-w-0">
+                              <span className="block truncate">{outTag}</span>
+                              {node?.detour && (
+                                <span className="block text-[10px] mono font-normal text-[var(--fg-3)] truncate">
+                                  via {node.detour}
+                                </span>
+                              )}
+                            </span>
                           </span>
                           <span
                             className="mono text-[11.5px] shrink-0"
@@ -740,6 +1280,17 @@ export const TopologyCanvas: React.FC<Props> = ({
                       )
                     })}
                   </div>
+
+                  {/* Quick Chain Edit button for active node */}
+                  {nodeMap.has(inspectedGroup.selected) && (
+                    <button
+                      type="button"
+                      onClick={() => openEditModal('detour', inspectedGroup.selected)}
+                      className="mt-3 w-full h-7 rounded-lg border border-[var(--line-strong)] text-[11.5px] font-medium text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                    >
+                      {t(lang, 'editChain')} · {inspectedGroup.selected}
+                    </button>
+                  )}
                 </div>
 
                 {/* Live Traffic for this Group */}
@@ -786,7 +1337,7 @@ export const TopologyCanvas: React.FC<Props> = ({
             )}
 
             {/* Case B: DIRECT Bypass Inspector */}
-            {inspectId === 'DIRECT' && (
+            {inspect.kind === 'group' && inspect.id === 'DIRECT' && (
               <>
                 <div className="px-[18px] py-3.5 border-b border-[var(--line)]">
                   <div className="flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--fg-3)] mb-2.5">
@@ -858,18 +1409,20 @@ export const TopologyCanvas: React.FC<Props> = ({
             )}
 
             {/* Case C: CORE Engine Inspector */}
-            {inspectId === 'CORE' && (
+            {inspect.kind === 'core' && (
               <div className="px-[18px] py-3.5 space-y-3">
                 <div className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--fg-3)]">
                   {t(lang, 'engineOverview')}
                 </div>
                 <div className="space-y-2 text-[12px]">
                   {[
+                    ['Scene', snapshot.scene_name || snapshot.active_scene],
                     ['Version', snapshot.engine_version || 'sing-box'],
                     ['Revision', `#${snapshot.revision}`],
                     ['Mixed Port', `127.0.0.1:${snapshot.mixed_port || 17890}`],
                     ['TUN', snapshot.tun_enabled ? snapshot.tun_address : t(lang, 'off')],
                     ['Fake-IP', snapshot.fake_ip_pool || '—'],
+                    ['Lanes', `${snapshot.lanes?.length ?? 0}`],
                     ['Memory', `${snapshot.memory_mb.toFixed(1)} MB`],
                     ['Connections', `${snapshot.active_conns}`],
                   ].map(([k, v]) => (
@@ -884,6 +1437,17 @@ export const TopologyCanvas: React.FC<Props> = ({
           </div>
         </aside>
       )}
+
+      {/* Phase 3 Lightweight Topology Editor Modal */}
+      <TopologyEditModal
+        open={editModalOpen}
+        initialTab={editModalTab}
+        initialNodeTag={editModalNodeTag}
+        snapshot={snapshot}
+        lang={lang}
+        onClose={() => setEditModalOpen(false)}
+        onApplied={onRefresh}
+      />
     </div>
   )
 }

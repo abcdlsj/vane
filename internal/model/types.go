@@ -205,6 +205,7 @@ type LaneStatus struct {
 	Outbound  string   `json:"outbound"`
 	RuleCount int      `json:"rule_count"`
 	Matchers  []string `json:"matchers,omitempty"`
+	Samples   []string `json:"samples,omitempty"`
 	SceneOnly bool     `json:"scene_only,omitempty"`
 }
 
@@ -296,6 +297,31 @@ type ApplyRequest struct {
 	SceneID  string `json:"scene_id,omitempty"`
 	DryRun   bool   `json:"dry_run"`
 	Comment  string `json:"comment,omitempty"`
+}
+
+type TopologyLaneEditRequest struct {
+	Action    string   `json:"action"` // add | delete
+	Lane      string   `json:"lane"`
+	RuleType  string   `json:"rule_type,omitempty"` // domain_suffix | domain | ip_cidr | geosite | geoip | process_name | process_path_regex | port | port_range | protocol
+	Values    []string `json:"values,omitempty"`
+	Outbound  string   `json:"outbound,omitempty"`
+	Comment   string   `json:"comment,omitempty"`
+	SceneOnly bool     `json:"scene_only,omitempty"`
+	DryRun    bool     `json:"dry_run,omitempty"`
+}
+
+type TopologyDetourEditRequest struct {
+	NodeTag    string `json:"node_tag"`
+	Detour     string `json:"detour"` // empty clears detour
+	Create     bool   `json:"create,omitempty"`
+	NodeType   string `json:"node_type,omitempty"` // socks | http | vless | trojan | shadowsocks | hysteria2 | vmess
+	Server     string `json:"server,omitempty"`
+	ServerPort int    `json:"server_port,omitempty"`
+	Region     string `json:"region,omitempty"`
+	Username   string `json:"username,omitempty"`
+	Password   string `json:"password,omitempty"`
+	AddToGroup string `json:"add_to_group,omitempty"`
+	DryRun     bool   `json:"dry_run,omitempty"`
 }
 
 type ApplyResult struct {

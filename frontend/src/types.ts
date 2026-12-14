@@ -27,6 +27,7 @@ export interface NodeStatus {
   region: string
   server: string
   port: number
+  detour?: string
   rtt_ms: number
   jitter_ms: number
   loss_pct: number
@@ -35,6 +36,15 @@ export interface NodeStatus {
   active_group?: string
   last_tested: string
   error?: string
+}
+
+export interface LaneStatus {
+  name: string
+  outbound: string
+  rule_count: number
+  matchers?: string[]
+  samples?: string[]
+  scene_only?: boolean
 }
 
 export interface GroupStatus {
@@ -95,6 +105,7 @@ export interface TopologySnapshot {
   active_conns: number
   interfaces: InterfaceInfo[]
   tunnels: CoexistTunnel[]
+  lanes?: LaneStatus[]
   groups: GroupStatus[]
   nodes: NodeStatus[]
   recent_flows: FlowRecord[]
@@ -247,4 +258,29 @@ export interface TUNServiceInstallResult {
   status: TUNServiceStatus
   tun_result?: ApplyResult
   silent?: boolean
+}
+
+export interface TopologyLaneEditRequest {
+  action: 'add' | 'delete'
+  lane: string
+  rule_type?: string
+  values?: string[]
+  outbound?: string
+  comment?: string
+  scene_only?: boolean
+  dry_run?: boolean
+}
+
+export interface TopologyDetourEditRequest {
+  node_tag: string
+  detour: string
+  create?: boolean
+  node_type?: string
+  server?: string
+  server_port?: number
+  region?: string
+  username?: string
+  password?: string
+  add_to_group?: string
+  dry_run?: boolean
 }

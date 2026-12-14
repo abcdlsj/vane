@@ -345,6 +345,8 @@ export const App: React.FC = () => {
           onToggleTUN={handleToggleTUN}
           onBenchAll={handleBenchAll}
           onTraceDomain={(domain) => openQuickTrace(domain)}
+          onRefresh={refresh}
+          onOpenConfig={() => setTab('config')}
         />
       ) : (
         <main className="flex-1 overflow-y-auto bg-[var(--bg-surface)] min-h-0">

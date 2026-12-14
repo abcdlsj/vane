@@ -815,6 +815,32 @@ func (d *Daemon) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, res)
 	})
+	mux.HandleFunc("POST /v1/topology/lane", func(w http.ResponseWriter, r *http.Request) {
+		var req model.TopologyLaneEditRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		res, err := d.EditTopologyLane(r.Context(), req)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+	mux.HandleFunc("POST /v1/topology/detour", func(w http.ResponseWriter, r *http.Request) {
+		var req model.TopologyDetourEditRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		res, err := d.EditTopologyDetour(r.Context(), req)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
 	mux.HandleFunc("POST /v1/subscriptions/refresh", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			URL string `json:"url"`
@@ -949,6 +975,15 @@ func buildLaneStatuses(cfg model.VaneConfig, sceneID string) []model.LaneStatus 
 		ls.RuleCount++
 		if r.Type != "" && !slices.Contains(ls.Matchers, r.Type) {
 			ls.Matchers = append(ls.Matchers, r.Type)
+		}
+		for _, val := range r.Values {
+			if len(ls.Samples) >= 4 {
+				break
+			}
+			tv := strings.TrimSpace(val)
+			if tv != "" && !slices.Contains(ls.Samples, tv) {
+				ls.Samples = append(ls.Samples, tv)
+			}
 		}
 	}
 

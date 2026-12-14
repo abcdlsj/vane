@@ -57,7 +57,7 @@ echo "==> Vane ${VERSION} (${BUILD_NUMBER}), signing with: ${IDENTITY}"
 
 mkdir -p "${OUT_DIR}"
 echo "==> Building frontend once for both architectures"
-(cd frontend && npm run build)
+(cd frontend && ([ -d node_modules ] || npm ci) && npm run build)
 touch frontend/dist/.gitkeep
 
 ARCH_TAGS=()

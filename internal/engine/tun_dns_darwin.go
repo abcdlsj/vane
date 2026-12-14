@@ -170,12 +170,17 @@ func captureTUNDNS(workDir, tunCIDR string) *capturedDHCPDNS {
 }
 
 // applyTUNDNS switches captured macOS network services to the TUN peer IP once
-// sing-box is confirmed up and listening on TUN.
+// sing-box is confirmed up and listening on TUN. Services already pointing to
+// TUNPeerIP are left untouched to avoid redundant DNS cache flushes on reload.
 func applyTUNDNS(state *capturedDHCPDNS) {
 	if os.Geteuid() != 0 || state == nil || state.TUNPeerIP == "" {
 		return
 	}
 	for svc := range state.Services {
+		cur := getServiceDNSServers(svc)
+		if len(cur) == 1 && cur[0] == state.TUNPeerIP {
+			continue
+		}
 		setServiceDNSServers(svc, []string{state.TUNPeerIP})
 	}
 }

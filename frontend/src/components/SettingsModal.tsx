@@ -32,7 +32,7 @@ export const SettingsModal: React.FC<Props> = ({
   const [autoStart, setAutoStart] = useState(false)
   const [autoStartBusy, setAutoStartBusy] = useState(false)
   const [tunSvc, setTunSvc] = useState<TUNServiceStatus | null>(null)
-  const [tunSvcBusy, setTunSvcBusy] = useState<'install' | 'uninstall' | null>(null)
+  const [tunSvcBusy, setTunSvcBusy] = useState<'install' | 'upgrade' | 'uninstall' | null>(null)
   const [tunSvcErr, setTunSvcErr] = useState<string | null>(null)
 
   useEffect(() => {
@@ -87,6 +87,23 @@ export const SettingsModal: React.FC<Props> = ({
       if (res.tun_result && !res.tun_result.applied && res.tun_result.error) {
         setTunSvcErr(res.tun_result.error)
       }
+      onRefresh?.()
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (!msg.toLowerCase().includes('cancelled')) {
+        setTunSvcErr(msg)
+      }
+    } finally {
+      setTunSvcBusy(null)
+    }
+  }
+
+  const handleUpgradeTUNService = async () => {
+    setTunSvcBusy('upgrade')
+    setTunSvcErr(null)
+    try {
+      const res = await api.upgradeTUNService()
+      setTunSvc(res.status)
       onRefresh?.()
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -273,12 +290,26 @@ export const SettingsModal: React.FC<Props> = ({
               <div className="min-w-0">
                 <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'tunSetting')}</span>
                 {tunSvc?.supported && (
-                  <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[var(--fg-3)]">
+                  <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[var(--fg-3)] flex-wrap">
                     <span>
                       {tunSvc.installed && tunSvc.running
-                        ? t(lang, 'tunServiceReady')
+                        ? tunSvc.update_available
+                          ? t(lang, 'tunServiceUpdateReady')
+                          : t(lang, 'tunServiceReady')
                         : t(lang, 'tunServiceHint')}
                     </span>
+                    {tunSvc.installed && tunSvc.running && tunSvc.update_available && (
+                      <button
+                        type="button"
+                        disabled={tunSvcBusy !== null}
+                        onClick={() => void handleUpgradeTUNService()}
+                        className="text-[11px] font-medium text-[var(--fg)] hover:opacity-80 underline underline-offset-2 cursor-pointer disabled:opacity-50"
+                      >
+                        {tunSvcBusy === 'upgrade'
+                          ? t(lang, 'tunServiceUpgrading')
+                          : t(lang, 'tunServiceUpgrade')}
+                      </button>
+                    )}
                     {tunSvc.installed && (
                       <button
                         type="button"

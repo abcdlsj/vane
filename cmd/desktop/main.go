@@ -173,6 +173,7 @@ func main() {
 			daemonEndpoint = "" // Ephemeral demo mode does not hijack default IPC socket
 		}
 		d, err := daemon.New(daemon.Options{
+			Version:        version,
 			DataDir:        dataDir,
 			Endpoint:       daemonEndpoint,
 			SingBoxBin:     singBoxBin,
@@ -231,6 +232,25 @@ func main() {
 		var pingOut map[string]any
 		if err := probeClient.Get(ctx, "/v1/status", &pingOut); err == nil {
 			attachExternal(endpoint)
+			if runtime.GOOS == "darwin" {
+				go func() {
+					st := probeTUNServiceStatus(ctx, true)
+					if !st.Running || !st.UpdateAvailable || !st.SelfUpgradeReady {
+						return
+					}
+					log.Printf("detected stale vaned (running=%s bundled=%s); starting zero-downtime self-upgrade", st.RunningVersion, st.BundledVersion)
+					upgraded, err := trySilentTUNServiceUpgrade(ctx)
+					if err != nil {
+						log.Printf("automatic vaned self-upgrade skipped/failed: %v", err)
+						return
+					}
+					if upgraded {
+						attachExternal(tunServiceEndpoint)
+						updateTrayLabel()
+						log.Printf("vaned upgraded seamlessly to %s", version)
+					}
+				}()
+			}
 		}
 	}
 
@@ -395,6 +415,66 @@ func main() {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status":     probeTUNServiceStatus(r.Context(), true),
 				"tun_result": tunRes,
+			})
+			return
+		case r.URL.Path == "/api/tun-service/upgrade" && r.Method == http.MethodPost:
+			w.Header().Set("Content-Type", "application/json")
+			if demoMode {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "TUN service upgrade is disabled in demo mode"})
+				return
+			}
+			_, _, _, isExt := getBackend()
+			st := probeTUNServiceStatus(r.Context(), isExt)
+			if st.Running && st.SelfUpgradeReady {
+				upgraded, err := trySilentTUNServiceUpgrade(r.Context())
+				if err == nil {
+					if upgraded {
+						attachExternal(tunServiceEndpoint)
+						go updateTrayLabel()
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"status": probeTUNServiceStatus(r.Context(), true),
+						"silent": true,
+					})
+					return
+				}
+				log.Printf("silent vaned upgrade failed (%v); falling back to privileged in-place upgrade", err)
+			}
+			wasEmbedded := false
+			if emb, _, _, _ := getBackend(); emb != nil {
+				wasEmbedded = true
+				stopEmbeddedDaemonOnly()
+			}
+			if err := installTUNService(r.Context(), dataDir, singBoxBin); err != nil {
+				if wasEmbedded {
+					_ = startEmbedded()
+				}
+				code := http.StatusInternalServerError
+				cancelled := errors.Is(err, errTUNServiceCancelled)
+				if cancelled {
+					code = http.StatusConflict
+				}
+				w.WriteHeader(code)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error":     err.Error(),
+					"cancelled": cancelled,
+				})
+				return
+			}
+			if err := waitForTUNServiceReady(r.Context(), 6*time.Second); err != nil {
+				if wasEmbedded {
+					_ = startEmbedded()
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+				return
+			}
+			attachExternal(tunServiceEndpoint)
+			go updateTrayLabel()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": probeTUNServiceStatus(r.Context(), true),
+				"silent": false,
 			})
 			return
 		case r.URL.Path == "/api/tun-service/uninstall" && r.Method == http.MethodPost:

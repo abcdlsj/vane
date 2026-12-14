@@ -25,35 +25,43 @@ import (
 
 // Options configures a Vane Daemon instance.
 type Options struct {
-	DataDir        string
-	Endpoint       string
-	Engine         engine.Engine
-	SingBoxBin     string
-	Isolated       bool
-	Demo           bool
-	EnableTCPProbe bool
-	ProbeCheckFn   func(ctx context.Context, cfg model.VaneConfig) []model.InvariantCheck
-	OnChange       func(eventKind string)
+	Version          string
+	DataDir          string
+	Endpoint         string
+	Engine           engine.Engine
+	SingBoxBin       string
+	Isolated         bool
+	Demo             bool
+	EnableTCPProbe   bool
+	AllowSelfUpgrade bool
+	ProbeCheckFn     func(ctx context.Context, cfg model.VaneConfig) []model.InvariantCheck
+	OnChange         func(eventKind string)
 }
 
 // Daemon owns the routing lifecycle, transactional config updates with
 // automatic watchdog rollback, interface watching, and local IPC serving.
 type Daemon struct {
-	mu           sync.RWMutex
-	opts         Options
-	ephemeralDir string
-	configPath   string
-	store        *store.Store
-	eng          engine.Engine
-	cfg          model.VaneConfig
-	rawYAML      string
-	compiledJSON string
-	activeScene  string
-	revision     int
-	startedAt    time.Time
-	srv          *http.Server
-	ln           net.Listener
-	cancel       context.CancelFunc
+	mu               sync.RWMutex
+	opts             Options
+	ephemeralDir     string
+	configPath       string
+	store            *store.Store
+	eng              engine.Engine
+	cfg              model.VaneConfig
+	rawYAML          string
+	compiledJSON     string
+	activeScene      string
+	revision         int
+	startedAt        time.Time
+	srv              *http.Server
+	ln               net.Listener
+	cancel           context.CancelFunc
+	shutdownOnce     sync.Once
+	execPath         string
+	binarySHA256     string
+	singBoxPath      string
+	singBoxSHA256    string
+	signingAuthority string
 }
 
 func New(opts Options) (*Daemon, error) {
@@ -124,6 +132,7 @@ func New(opts Options) (*Daemon, error) {
 		rawYAML:      rawYAML,
 		startedAt:    time.Now(),
 	}
+	d.initBinaryIdentity()
 
 	var (
 		ifaces  []model.InterfaceInfo
@@ -195,22 +204,25 @@ func (d *Daemon) Start(ctx context.Context) error {
 }
 
 func (d *Daemon) Stop() error {
-	if d.cancel != nil {
-		d.cancel()
-	}
-	if d.srv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = d.srv.Shutdown(ctx)
-		cancel()
-	}
-	if d.ln != nil {
-		_ = d.ln.Close()
-	}
-	_ = d.eng.Stop()
-	err := d.store.Close()
-	if d.ephemeralDir != "" {
-		_ = os.RemoveAll(d.ephemeralDir)
-	}
+	var err error
+	d.shutdownOnce.Do(func() {
+		if d.cancel != nil {
+			d.cancel()
+		}
+		if d.srv != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = d.srv.Shutdown(ctx)
+			cancel()
+		}
+		if d.ln != nil {
+			_ = d.ln.Close()
+		}
+		_ = d.eng.Stop()
+		err = d.store.Close()
+		if d.ephemeralDir != "" {
+			_ = os.RemoveAll(d.ephemeralDir)
+		}
+	})
 	return err
 }
 
@@ -833,6 +845,15 @@ func (d *Daemon) Handler() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, evts)
+	})
+	mux.HandleFunc("GET /v1/daemon/info", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, d.Info())
+	})
+	mux.HandleFunc("POST /v1/daemon/upgrade", func(w http.ResponseWriter, r *http.Request) {
+		var req UpgradeRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		resp, code := d.SelfUpgrade(req)
+		writeJSON(w, code, resp)
 	})
 	mux.HandleFunc("GET /v1/prefs", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, d.GetPreferences())

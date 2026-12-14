@@ -41,12 +41,14 @@ func main() {
 	}
 
 	d, err := daemon.New(daemon.Options{
-		DataDir:        dataDir,
-		Endpoint:       endpoint,
-		SingBoxBin:     singBoxBin,
-		Isolated:       isolatedMode,
-		Demo:           demoMode,
-		EnableTCPProbe: !demoMode,
+		Version:          version,
+		DataDir:          dataDir,
+		Endpoint:         endpoint,
+		SingBoxBin:       singBoxBin,
+		Isolated:         isolatedMode,
+		Demo:             demoMode,
+		EnableTCPProbe:   !demoMode,
+		AllowSelfUpgrade: !demoMode,
 	})
 	if err != nil {
 		log.Fatalf("init vaned: %v", err)

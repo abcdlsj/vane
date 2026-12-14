@@ -94,6 +94,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ enable_tun }),
     }),
+  upgradeTUNService: () =>
+    request<TUNServiceInstallResult>('/tun-service/upgrade', { method: 'POST' }),
   uninstallTUNService: () =>
     request<TUNServiceStatus>('/tun-service/uninstall', { method: 'POST' }),
   refreshSubscription: (url: string) =>

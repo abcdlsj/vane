@@ -235,6 +235,10 @@ export interface TUNServiceStatus {
   installed: boolean
   running: boolean
   attached: boolean
+  update_available?: boolean
+  self_upgrade_ready?: boolean
+  running_version?: string
+  bundled_version?: string
   plist_path?: string
   socket_path?: string
 }
@@ -242,4 +246,5 @@ export interface TUNServiceStatus {
 export interface TUNServiceInstallResult {
   status: TUNServiceStatus
   tun_result?: ApplyResult
+  silent?: boolean
 }

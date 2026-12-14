@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abcdlsj/vane/internal/daemon"
+	"github.com/abcdlsj/vane/internal/engine"
 	"github.com/abcdlsj/vane/internal/ipc"
 )
 
@@ -27,34 +29,177 @@ const (
 var errTUNServiceCancelled = errors.New("administrator authorization cancelled")
 
 type TUNServiceStatus struct {
-	Supported  bool   `json:"supported"`
-	Installed  bool   `json:"installed"`
-	Running    bool   `json:"running"`
-	Attached   bool   `json:"attached"`
-	PlistPath  string `json:"plist_path,omitempty"`
-	SocketPath string `json:"socket_path,omitempty"`
+	Supported        bool   `json:"supported"`
+	Installed        bool   `json:"installed"`
+	Running          bool   `json:"running"`
+	Attached         bool   `json:"attached"`
+	UpdateAvailable  bool   `json:"update_available"`
+	SelfUpgradeReady bool   `json:"self_upgrade_ready"`
+	RunningVersion   string `json:"running_version,omitempty"`
+	BundledVersion   string `json:"bundled_version,omitempty"`
+	PlistPath        string `json:"plist_path,omitempty"`
+	SocketPath       string `json:"socket_path,omitempty"`
+}
+
+func currentAppBundlePath() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		resolved = exe
+	}
+	macosDir := filepath.Dir(resolved)
+	contentsDir := filepath.Dir(macosDir)
+	appDir := filepath.Dir(contentsDir)
+	if filepath.Base(macosDir) != "MacOS" || filepath.Base(contentsDir) != "Contents" || !strings.HasSuffix(appDir, ".app") {
+		return ""
+	}
+	return appDir
+}
+
+func resolveBundledResourceBinary(name string) string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	exeDir := filepath.Dir(exe)
+	for _, c := range []string{
+		filepath.Join(exeDir, "..", "Resources", name),
+		filepath.Join(exeDir, name),
+	} {
+		if info, err := os.Stat(c); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			if abs, err := filepath.Abs(c); err == nil {
+				return abs
+			}
+			return c
+		}
+	}
+	return ""
+}
+
+func bundledBinaryDiffers(bundledPath, targetSHA, installedFallbackPath string) bool {
+	if bundledPath == "" {
+		return false
+	}
+	bundledSHA, err := engine.FileSHA256(bundledPath)
+	if err != nil || bundledSHA == "" {
+		return false
+	}
+	if targetSHA != "" {
+		return bundledSHA != targetSHA
+	}
+	if installedFallbackPath != "" {
+		if instSHA, err := engine.FileSHA256(installedFallbackPath); err == nil && instSHA != "" {
+			return bundledSHA != instSHA
+		}
+	}
+	return false
 }
 
 func probeTUNServiceStatus(ctx context.Context, attached bool) TUNServiceStatus {
 	st := TUNServiceStatus{
-		Supported:  true,
-		PlistPath:  tunServicePlistPath,
-		SocketPath: tunServiceSocketPath,
-		Attached:   attached,
+		Supported:      true,
+		BundledVersion: version,
+		PlistPath:      tunServicePlistPath,
+		SocketPath:     tunServiceSocketPath,
+		Attached:       attached,
 	}
 	if _, err := os.Stat(tunServicePlistPath); err == nil {
 		st.Installed = true
 	}
+	bundledVaned := resolveBundledResourceBinary("vaned")
+	bundledSingBox := resolveBundledResourceBinary("sing-box")
 	if _, err := os.Stat(tunServiceSocketPath); err == nil {
 		probeCtx, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 		defer cancel()
 		cli := ipc.NewClient(tunServiceEndpoint)
-		var out map[string]any
-		if err := cli.Get(probeCtx, "/v1/status", &out); err == nil {
+		var info daemon.DaemonInfo
+		if err := cli.Get(probeCtx, "/v1/daemon/info", &info); err == nil && info.BinarySHA256 != "" {
 			st.Running = true
+			st.RunningVersion = info.Version
+			st.SelfUpgradeReady = info.SelfUpgradeReady
+			if bundledBinaryDiffers(bundledVaned, info.BinarySHA256, filepath.Join(tunServiceInstallDir, "vaned")) ||
+				bundledBinaryDiffers(bundledSingBox, info.SingBoxSHA256, filepath.Join(tunServiceInstallDir, "sing-box")) {
+				st.UpdateAvailable = true
+			}
+		} else {
+			var out map[string]any
+			if err := cli.Get(probeCtx, "/v1/status", &out); err == nil {
+				st.Running = true
+				// Older vaned without /v1/daemon/info: compare bundled vs installed files on disk.
+				if bundledBinaryDiffers(bundledVaned, "", filepath.Join(tunServiceInstallDir, "vaned")) ||
+					bundledBinaryDiffers(bundledSingBox, "", filepath.Join(tunServiceInstallDir, "sing-box")) {
+					st.UpdateAvailable = true
+				}
+			}
 		}
 	}
 	return st
+}
+
+func trySilentTUNServiceUpgrade(ctx context.Context) (upgraded bool, err error) {
+	bundledVaned := resolveBundledResourceBinary("vaned")
+	if bundledVaned == "" {
+		return false, nil
+	}
+	wantVanedSHA, err := engine.FileSHA256(bundledVaned)
+	if err != nil {
+		return false, err
+	}
+	var wantSingBoxSHA string
+	if bundledSB := resolveBundledResourceBinary("sing-box"); bundledSB != "" {
+		wantSingBoxSHA, _ = engine.FileSHA256(bundledSB)
+	}
+
+	cli := ipc.NewClient(tunServiceEndpoint)
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var resp daemon.UpgradeResponse
+	if err := cli.Post(reqCtx, "/v1/daemon/upgrade", daemon.UpgradeRequest{
+		AppBundlePath: currentAppBundlePath(),
+	}, &resp); err != nil {
+		return false, err
+	}
+	if resp.UpToDate || !resp.Upgraded {
+		return false, nil
+	}
+
+	// Wait past vaned's 60ms response flush window before polling for the new image.
+	select {
+	case <-ctx.Done():
+		return true, ctx.Err()
+	case <-time.After(140 * time.Millisecond):
+	}
+	if err := waitForTUNServiceUpgraded(ctx, wantVanedSHA, wantSingBoxSHA, 8*time.Second); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+func waitForTUNServiceUpgraded(ctx context.Context, wantVanedSHA, wantSingBoxSHA string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	cli := ipc.NewClient(tunServiceEndpoint)
+	for time.Now().Before(deadline) {
+		probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		var info daemon.DaemonInfo
+		err := cli.Get(probeCtx, "/v1/daemon/info", &info)
+		cancel()
+		if err == nil && info.BinarySHA256 != "" {
+			vanedOK := wantVanedSHA == "" || info.BinarySHA256 == wantVanedSHA
+			sbOK := wantSingBoxSHA == "" || info.SingBoxSHA256 == "" || info.SingBoxSHA256 == wantSingBoxSHA
+			if vanedOK && sbOK {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("timed out waiting for %s upgrade to complete", tunServiceLabel)
 }
 
 func resolveVanedBinary() (string, error) {

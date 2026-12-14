@@ -548,25 +548,28 @@ func appendHistory(h []int, v, limit int) []int {
 // ═══════════════════════════════════════════════════════════════════════
 
 type SingBoxEngine struct {
-	mu          sync.RWMutex
-	binPath     string
-	workDir     string
-	clashAddr   string
-	cmd         *exec.Cmd
-	logFile     io.Closer
-	procDone    chan error
-	stopCh      chan struct{}
-	cfg         model.VaneConfig
-	selections  map[string]string
-	nodes       map[string]*model.NodeStatus
-	flows       []model.FlowRecord
-	series      []model.TrafficPoint
-	upBps       int64
-	downBps     int64
-	activeConns int
-	memMB       float64
-	client      *http.Client
-	streamCli   *http.Client
+	mu            sync.RWMutex
+	binPath       string
+	workDir       string
+	clashAddr     string
+	cmd           *exec.Cmd
+	adoptedPID    int
+	runningBinSHA string
+	runningCfgSHA string
+	logFile       io.Closer
+	procDone      chan error
+	stopCh        chan struct{}
+	cfg           model.VaneConfig
+	selections    map[string]string
+	nodes         map[string]*model.NodeStatus
+	flows         []model.FlowRecord
+	series        []model.TrafficPoint
+	upBps         int64
+	downBps       int64
+	activeConns   int
+	memMB         float64
+	client        *http.Client
+	streamCli     *http.Client
 }
 
 func NewSingBoxEngine(binPath, workDir string) *SingBoxEngine {
@@ -581,6 +584,7 @@ func NewSingBoxEngine(binPath, workDir string) *SingBoxEngine {
 }
 
 func (s *SingBoxEngine) Mode() model.EngineMode { return model.ModeSingBox }
+func (s *SingBoxEngine) BinPath() string        { return s.binPath }
 
 func (s *SingBoxEngine) Version() string {
 	out, err := exec.Command(s.binPath, "version").Output()
@@ -635,17 +639,122 @@ func (s *SingBoxEngine) Start(ctx context.Context, cfg model.VaneConfig, compile
 	if err := os.WriteFile(tmpPath, []byte(compiledJSON), 0o600); err != nil {
 		return err
 	}
+
+	var dhcpDNS *capturedDHCPDNS
+	if runtime.GOOS == "darwin" && cfg.Base.TUN.Enabled {
+		dhcpDNS = captureTUNDNS(s.workDir, cfg.Base.TUN.Inet4Address)
+		if dhcpDNS != nil {
+			_ = injectDHCPDNSIntoSingBoxJSON(tmpPath, dhcpDNS)
+		}
+	}
+
 	if err := s.checkJSON(tmpPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
+
+	candidateBytes, _ := os.ReadFile(tmpPath)
+	candidateCfgSHA := bytesSHA256(candidateBytes)
+	currentBinSHA, _ := FileSHA256(s.binPath)
+
+	// Seamless zero-downtime handoff: if the previous vaned instance detached a
+	// live sing-box process across an in-place exec and neither the sing-box
+	// binary nor the compiled runtime config changed, adopt it directly without
+	// restarting sing-box, tearing down utun, or touching system DNS.
+	if handoff := consumeHandoffState(s.workDir); handoff != nil && isProcessAlive(handoff.PID) {
+		clashAddr := cfg.Base.ClashAPI
+		if clashAddr == "" {
+			clashAddr = "127.0.0.1:19090"
+		}
+		if handoff.BinSHA256 != "" && handoff.BinSHA256 == currentBinSHA &&
+			handoff.ConfigSHA256 != "" && handoff.ConfigSHA256 == candidateCfgSHA &&
+			s.probeClashAddr(ctx, clashAddr) {
+			if err := os.Rename(tmpPath, cfgPath); err != nil {
+				return err
+			}
+			s.cmd = nil
+			s.adoptedPID = handoff.PID
+			s.runningBinSHA = handoff.BinSHA256
+			s.runningCfgSHA = handoff.ConfigSHA256
+			procDone := make(chan error, 1)
+			go func(pid int) {
+				procDone <- waitAdoptedPID(pid)
+			}(handoff.PID)
+			s.procDone = procDone
+			s.finishStartLocked(cfg, clashAddr, dhcpDNS)
+			return nil
+		}
+		// Binary or config changed: terminate the handed-off sing-box cleanly
+		// while preserving system DNS if TUN remains enabled.
+		s.adoptedPID = handoff.PID
+		s.cfg.Base.TUN.Enabled = handoff.TUNEnabled
+		procDone := make(chan error, 1)
+		go func(pid int) {
+			procDone <- waitAdoptedPID(pid)
+		}(handoff.PID)
+		s.procDone = procDone
+	}
+
 	if err := os.Rename(tmpPath, cfgPath); err != nil {
 		return err
 	}
-	return s.spawnLocked(ctx, cfg, cfgPath)
+	return s.spawnLocked(ctx, cfg, cfgPath, dhcpDNS, currentBinSHA, candidateCfgSHA)
 }
 
-func (s *SingBoxEngine) stopLocked() {
+func (s *SingBoxEngine) probeClashAddr(ctx context.Context, clashAddr string) bool {
+	pctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pctx, http.MethodGet, "http://"+clashAddr+"/version", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode < 300
+}
+
+// DetachForHandoff persists the running sing-box PID and config/binary digests
+// into runtime/handoff.json without stopping sing-box or restoring system DNS,
+// allowing an in-place exec'd vaned process to adopt it with 0ms network drop.
+func (s *SingBoxEngine) DetachForHandoff() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopCh != nil {
+		close(s.stopCh)
+		s.stopCh = nil
+	}
+	if s.logFile != nil {
+		_ = s.logFile.Close()
+		s.logFile = nil
+	}
+	pid := s.adoptedPID
+	if s.cmd != nil && s.cmd.Process != nil {
+		pid = s.cmd.Process.Pid
+	}
+	if pid > 1 && isProcessAlive(pid) {
+		st := handoffState{
+			PID:          pid,
+			BinPath:      s.binPath,
+			BinSHA256:    s.runningBinSHA,
+			ConfigSHA256: s.runningCfgSHA,
+			ClashAddr:    s.clashAddr,
+			TUNEnabled:   s.cfg.Base.TUN.Enabled,
+			CreatedAt:    time.Now().Unix(),
+		}
+		if err := writeHandoffState(s.workDir, st); err != nil {
+			return err
+		}
+	}
+	s.cmd = nil
+	s.adoptedPID = 0
+	s.procDone = nil
+	return nil
+}
+
+func (s *SingBoxEngine) stopLocked(preserveTUNDNS bool) {
 	if s.stopCh != nil {
 		close(s.stopCh)
 		s.stopCh = nil
@@ -667,16 +776,40 @@ func (s *SingBoxEngine) stopLocked() {
 		}
 		s.cmd = nil
 		s.procDone = nil
+	} else if s.adoptedPID > 1 {
+		pid := s.adoptedPID
+		if err := signalProcessInterrupt(pid); err != nil {
+			_ = signalProcessKill(pid)
+		}
+		done := s.procDone
+		if done != nil {
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				_ = signalProcessKill(pid)
+				<-done
+			}
+		} else {
+			_ = signalProcessKill(pid)
+		}
+		s.adoptedPID = 0
+		s.procDone = nil
 	}
 	if s.logFile != nil {
 		_ = s.logFile.Close()
 		s.logFile = nil
 	}
-	restoreTUNDNS(s.workDir)
+	if !preserveTUNDNS {
+		restoreTUNDNS(s.workDir)
+	}
 }
 
-func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, cfgPath string) error {
-	s.stopLocked()
+func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, cfgPath string, dhcpDNS *capturedDHCPDNS, binSHA, cfgSHA string) error {
+	// Keep macOS system DNS pointed at the TUN peer across TUN-to-TUN reloads so
+	// subscription refreshes, rule edits, and config-changing upgrades avoid an
+	// unnecessary restore -> re-apply DNS flap.
+	preserveDNS := runtime.GOOS == "darwin" && cfg.Base.TUN.Enabled && s.cfg.Base.TUN.Enabled
+	s.stopLocked(preserveDNS)
 	reapOrphanSingBox(cfgPath)
 
 	// On macOS, if the configured TUN interface_name (e.g. utun1500) is still
@@ -684,22 +817,24 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 	// own sing-box, wait briefly for kernel teardown and then fall back to
 	// kernel auto-allocation (omitting interface_name) so sing-box doesn't
 	// crash with "configure tun interface: Connect: resource busy".
-	var dhcpDNS *capturedDHCPDNS
 	if runtime.GOOS == "darwin" && cfg.Base.TUN.Enabled {
 		if iface := strings.TrimSpace(cfg.Base.TUN.InterfaceName); iface != "" {
 			if waitInterfaceBusy(iface, 400*time.Millisecond) {
 				_ = omitTUNInterfaceName(cfgPath)
 			}
 		}
-		dhcpDNS = captureTUNDNS(s.workDir, cfg.Base.TUN.Inet4Address)
-		if dhcpDNS != nil {
-			_ = injectDHCPDNSIntoSingBoxJSON(cfgPath, dhcpDNS)
+	}
+
+	cleanupDNSOnErr := func() {
+		if preserveDNS {
+			restoreTUNDNS(s.workDir)
 		}
 	}
 
 	logPath := filepath.Join(s.workDir, "sing-box.log")
 	lf, err := newRotatingLogWriter(logPath, singBoxLogMaxBytes)
 	if err != nil {
+		cleanupDNSOnErr()
 		return fmt.Errorf("open sing-box log: %w", err)
 	}
 
@@ -710,6 +845,7 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 	cmd.Stderr = lf
 	if err := cmd.Start(); err != nil {
 		_ = lf.Close()
+		cleanupDNSOnErr()
 		return fmt.Errorf("start sing-box: %w", err)
 	}
 
@@ -731,6 +867,7 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 		select {
 		case exitErr := <-procDone:
 			_ = lf.Close()
+			cleanupDNSOnErr()
 			tail := readLogTail(logPath, 600)
 			if tail != "" {
 				return fmt.Errorf("sing-box exited immediately (%v): %s", exitErr, tail)
@@ -740,6 +877,7 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 			_ = cmd.Process.Kill()
 			<-procDone
 			_ = lf.Close()
+			cleanupDNSOnErr()
 			return ctx.Err()
 		default:
 		}
@@ -765,13 +903,22 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 			<-procDone
 		}
 		_ = lf.Close()
+		cleanupDNSOnErr()
 		tail := readLogTail(logPath, 600)
 		return fmt.Errorf("sing-box clash api at %s did not become ready: %s", clashAddr, tail)
 	}
 
 	s.cmd = cmd
+	s.adoptedPID = 0
 	s.logFile = lf
 	s.procDone = procDone
+	s.runningBinSHA = binSHA
+	s.runningCfgSHA = cfgSHA
+	s.finishStartLocked(cfg, clashAddr, dhcpDNS)
+	return nil
+}
+
+func (s *SingBoxEngine) finishStartLocked(cfg model.VaneConfig, clashAddr string, dhcpDNS *capturedDHCPDNS) {
 	s.cfg = cfg
 	s.clashAddr = clashAddr
 	if dhcpDNS != nil {
@@ -825,7 +972,6 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 			_ = s.BenchmarkNodes(bctx, "")
 		}
 	}(stopCh)
-	return nil
 }
 
 func (s *SingBoxEngine) syncNodeActiveGroupsLocked() {
@@ -1197,7 +1343,7 @@ func (s *SingBoxEngine) Reload(ctx context.Context, cfg model.VaneConfig, compil
 func (s *SingBoxEngine) Stop() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.stopLocked()
+	s.stopLocked(false)
 	return nil
 }
 

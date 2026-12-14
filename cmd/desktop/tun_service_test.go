@@ -23,6 +23,8 @@ func TestBuildTUNServiceInstallScript(t *testing.T) {
 		"<string>com.abcdlsj.vaned</string>",
 		"<string>unix:///var/run/vane/vaned.sock</string>",
 		"launchctl bootout system '/Library/LaunchDaemons/com.abcdlsj.vaned.plist'",
+		"pkill -TERM -f '/usr/local/libexec/vane/'",
+		"pkill -KILL -f '/usr/local/libexec/vane/'",
 		"launchctl bootstrap system '/Library/LaunchDaemons/com.abcdlsj.vaned.plist'",
 		"launchctl enable system/com.abcdlsj.vaned",
 	}

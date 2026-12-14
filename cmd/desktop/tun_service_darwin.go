@@ -157,10 +157,24 @@ func buildTUNServicePlist(installDir, dataDir string) string {
 `, tunServiceLabel, installDir, dataDir, tunServiceEndpoint, installDir)
 }
 
+func buildTUNServiceStopLines() []string {
+	prefix := tunServiceInstallDir + "/"
+	return []string{
+		fmt.Sprintf("launchctl bootout system %s 2>/dev/null || true", shellQuote(tunServicePlistPath)),
+		fmt.Sprintf("launchctl bootout system/%s 2>/dev/null || true", tunServiceLabel),
+		fmt.Sprintf("pkill -TERM -f %s 2>/dev/null || true", shellQuote(prefix)),
+		fmt.Sprintf("for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f %s >/dev/null 2>&1 || break; sleep 0.15; done", shellQuote(prefix)),
+		fmt.Sprintf("pkill -KILL -f %s 2>/dev/null || true", shellQuote(prefix)),
+	}
+}
+
 func buildTUNServiceInstallScript(vanedSrc, singBoxSrc, dataDir, realUser string) string {
 	plist := buildTUNServicePlist(tunServiceInstallDir, dataDir)
 	lines := []string{
 		"set -euo pipefail",
+	}
+	lines = append(lines, buildTUNServiceStopLines()...)
+	lines = append(lines,
 		fmt.Sprintf("mkdir -p %s /var/run/vane /var/log/vane %s", shellQuote(tunServiceInstallDir), shellQuote(dataDir)),
 		fmt.Sprintf("chown -R %s:staff %s", shellQuote(realUser), shellQuote(dataDir)),
 		fmt.Sprintf("install -m 755 %s %s", shellQuote(vanedSrc), shellQuote(filepath.Join(tunServiceInstallDir, "vaned"))),
@@ -168,20 +182,21 @@ func buildTUNServiceInstallScript(vanedSrc, singBoxSrc, dataDir, realUser string
 		fmt.Sprintf("cat > %s <<'VANE_PLIST_EOF'\n%sVANE_PLIST_EOF", shellQuote(tunServicePlistPath), plist),
 		fmt.Sprintf("chmod 644 %s", shellQuote(tunServicePlistPath)),
 		fmt.Sprintf("chown root:wheel %s", shellQuote(tunServicePlistPath)),
-		fmt.Sprintf("launchctl bootout system %s 2>/dev/null || true", shellQuote(tunServicePlistPath)),
 		fmt.Sprintf("launchctl bootstrap system %s", shellQuote(tunServicePlistPath)),
 		fmt.Sprintf("launchctl enable system/%s", tunServiceLabel),
-	}
+	)
 	return strings.Join(lines, "\n")
 }
 
 func buildTUNServiceUninstallScript() string {
 	lines := []string{
 		"set -euo pipefail",
-		fmt.Sprintf("launchctl bootout system %s 2>/dev/null || true", shellQuote(tunServicePlistPath)),
+	}
+	lines = append(lines, buildTUNServiceStopLines()...)
+	lines = append(lines,
 		fmt.Sprintf("rm -f %s %s", shellQuote(tunServicePlistPath), shellQuote(tunServiceSocketPath)),
 		fmt.Sprintf("rm -rf %s", shellQuote(tunServiceInstallDir)),
-	}
+	)
 	return strings.Join(lines, "\n")
 }
 

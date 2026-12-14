@@ -2,6 +2,14 @@
 
 package main
 
-func renderMenuBarIconPNG(baseIconPNG []byte, _, _, _ bool, _, _ string) ([]byte, bool) {
+type trayDisplayMode int
+
+const (
+	trayModeIcon trayDisplayMode = iota
+	trayModeSpeed
+	trayModeLatency
+)
+
+func renderMenuBarIconPNG(baseIconPNG []byte, _, _ bool, _ trayDisplayMode, _, _ string) ([]byte, bool) {
 	return baseIconPNG, true
 }

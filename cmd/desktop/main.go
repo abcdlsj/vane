@@ -105,16 +105,23 @@ func main() {
 			mode = "icon"
 		}
 
-		// Find active PROXY summary for tooltip & optional latency label
+		// Find active PROXY summary for tooltip & optional latency readout
 		latencyLabel := ""
+		regionCode := ""
+		rttText := "—"
 		for _, g := range snap.Groups {
 			if g.Tag == "PROXY" {
 				latencyLabel = g.Selected
 				for _, n := range snap.Nodes {
 					if n.Tag == g.Selected {
+						if len(n.Region) >= 2 && len(n.Region) <= 3 {
+							regionCode = strings.ToUpper(n.Region)
+						}
 						if n.RTTMs > 0 {
+							rttText = fmt.Sprintf("%d", n.RTTMs)
 							latencyLabel = fmt.Sprintf("%s %dms", n.Region, n.RTTMs)
 						} else {
+							rttText = "—"
 							latencyLabel = fmt.Sprintf("%s !", n.Region)
 						}
 						break
@@ -125,26 +132,26 @@ func main() {
 		}
 
 		if runtime.GOOS == "darwin" {
-			applyTray := func(img []byte, isTemplate bool, label string) {
+			applyTray := func(img []byte, isTemplate bool) {
 				if isTemplate {
 					tr.SetTemplateIcon(img)
 				} else {
 					tr.SetIcon(img)
 				}
-				tr.SetLabel(label)
+				tr.SetLabel("")
 			}
 			switch mode {
 			case "speed":
-				upStr := "↑ " + fmtCompactRate(snap.UpBps)
-				downStr := "↓ " + fmtCompactRate(snap.DownBps)
-				img, isTpl := renderMenuBarIconPNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, true, upStr, downStr)
-				applyTray(img, isTpl, "")
+				upStr := fmtCompactRate(snap.UpBps)
+				downStr := fmtCompactRate(snap.DownBps)
+				img, isTpl := renderMenuBarIconPNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, trayModeSpeed, upStr, downStr)
+				applyTray(img, isTpl)
 			case "latency":
-				img, isTpl := renderMenuBarIconPNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, false, "", "")
-				applyTray(img, isTpl, latencyLabel)
+				img, isTpl := renderMenuBarIconPNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, trayModeLatency, regionCode, rttText)
+				applyTray(img, isTpl)
 			default: // "icon" — pure state-aware icon only
-				img, isTpl := renderMenuBarIconPNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, false, "", "")
-				applyTray(img, isTpl, "")
+				img, isTpl := renderMenuBarIconPNG(trayTemplateIcon, snap.SystemProxy, snap.TUNEnabled, trayModeIcon, "", "")
+				applyTray(img, isTpl)
 			}
 		}
 		modeDesc := "Standby"

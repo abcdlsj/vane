@@ -8,6 +8,7 @@ package main
 
 #import <Cocoa/Cocoa.h>
 #import <stdlib.h>
+#import <math.h>
 
 static BOOL vaneIsDarkAppearance(int darkOverride) {
 	if (darkOverride == 1) return YES;
@@ -27,10 +28,8 @@ static BOOL vaneIsDarkAppearance(int darkOverride) {
 }
 
 // Constructs the sculpted #3 tri-fin silhouette directly as a crisp CoreGraphics vector
-// inside [0..22, 0..22] pt (AppKit y-up), with ~17pt optical span matching native macOS icons.
+// inside [0..20, 0..22] pt (AppKit y-up), with ~13.85pt optical span matching native macOS icons.
 static NSBezierPath *vaneTriFinPath(CGFloat offsetX, CGFloat offsetY) {
-	// Base vector path (~16.9pt span), scaled to 0.82 (~13.85pt optical span) centered in 20x22pt
-	// so a solid filled silhouette matches the visual weight of native macOS stroke icons (Wi-Fi/Clock).
 	NSBezierPath *p = [NSBezierPath bezierPath];
 	[p moveToPoint:NSMakePoint(18.8, 18.8)];
 	[p curveToPoint:NSMakePoint(18.7, 16.2)
@@ -73,20 +72,17 @@ static NSBezierPath *vaneTriFinPath(CGFloat offsetX, CGFloat offsetY) {
 static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL asTemplate) {
 	NSBezierPath *fin = vaneTriFinPath(0.0, 0.0);
 
-	// Standby (both off): clean monochrome template icon at 82% strength (never washed out)
+	// Standby (both off): clean monochrome template icon at 84% strength
 	if (asTemplate || (!sysProxyOn && !tunOn)) {
 		[[[NSColor blackColor] colorWithAlphaComponent:0.84] setFill];
 		[fin fill];
 		return;
 	}
 
-	// Base body color matched cleanly to macOS Light / Dark menu bar foreground
 	NSColor *baseColor = isDark
 		? [NSColor colorWithSRGBRed:0.92 green:0.93 blue:0.95 alpha:0.94]
 		: [NSColor colorWithSRGBRed:0.13 green:0.14 blue:0.16 alpha:0.90];
 
-	// Restrained, refined tip accent hues (never neon)
-	// System Proxy -> muted emerald-jade | TUN -> refined sapphire-cobalt
 	NSColor *proxyTip = isDark
 		? [NSColor colorWithSRGBRed:0.24 green:0.84 blue:0.62 alpha:1.0]
 		: [NSColor colorWithSRGBRed:0.06 green:0.64 blue:0.44 alpha:1.0];
@@ -98,7 +94,6 @@ static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL a
 	[fin addClip];
 
 	if (sysProxyOn && !tunOn) {
-		// Smooth restrained emerald bloom on the top-right apex tip
 		NSColor *mid = [baseColor blendedColorWithFraction:0.35 ofColor:proxyTip];
 		NSGradient *grad = [[NSGradient alloc] initWithColorsAndLocations:
 			baseColor, 0.0,
@@ -109,7 +104,6 @@ static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL a
 		[grad drawFromPoint:NSMakePoint(3.4, 7.2) toPoint:NSMakePoint(16.6, 17.6) options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
 		[grad release];
 	} else if (tunOn && !sysProxyOn) {
-		// Smooth restrained cobalt bloom on the top-right apex tip
 		NSColor *mid = [baseColor blendedColorWithFraction:0.38 ofColor:tunTip];
 		NSGradient *grad = [[NSGradient alloc] initWithColorsAndLocations:
 			baseColor, 0.0,
@@ -120,8 +114,6 @@ static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL a
 		[grad drawFromPoint:NSMakePoint(3.4, 7.2) toPoint:NSMakePoint(16.6, 17.6) options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
 		[grad release];
 	} else {
-		// Both System Proxy + TUN active:
-		// First lay down base -> cobalt apex gradient along NE axis
 		NSColor *midTun = [baseColor blendedColorWithFraction:0.40 ofColor:tunTip];
 		NSGradient *topGrad = [[NSGradient alloc] initWithColorsAndLocations:
 			baseColor, 0.0,
@@ -132,7 +124,6 @@ static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL a
 		[topGrad drawFromPoint:NSMakePoint(3.4, 7.2) toPoint:NSMakePoint(16.6, 17.6) options:NSGradientDrawsBeforeStartingLocation | NSGradientDrawsAfterEndingLocation];
 		[topGrad release];
 
-		// Softly blend restrained emerald onto the lower-right stabilizing corner
 		NSGradient *botGrad = [[NSGradient alloc] initWithColorsAndLocations:
 			[proxyTip colorWithAlphaComponent:0.95], 0.0,
 			[proxyTip colorWithAlphaComponent:0.42], 0.45,
@@ -145,15 +136,35 @@ static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL a
 	[NSGraphicsContext restoreGraphicsState];
 }
 
-// Renders a 2x Retina macOS menu bar icon (22pt or 62pt wide with stacked 2-row speed).
-// Sets *isTemplateOut = 1 when standby monochrome template mode can be used, or 0 when
-// subtle color tip accents are rendered for active System Proxy / TUN states.
+// Draws a crisp vector micro-chevron (up or down) centered at (cx, cy) — much cleaner
+// and better aligned than Unicode arrows in tiny stacked menu bar readouts.
+static void vaneDrawMicroChevron(CGFloat cx, CGFloat cy, BOOL up, NSColor *color) {
+	NSBezierPath *chev = [NSBezierPath bezierPath];
+	const CGFloat halfW = 2.15;
+	const CGFloat halfH = 1.25;
+	if (up) {
+		[chev moveToPoint:NSMakePoint(cx - halfW, cy - halfH)];
+		[chev lineToPoint:NSMakePoint(cx, cy + halfH)];
+		[chev lineToPoint:NSMakePoint(cx + halfW, cy - halfH)];
+	} else {
+		[chev moveToPoint:NSMakePoint(cx - halfW, cy + halfH)];
+		[chev lineToPoint:NSMakePoint(cx, cy - halfH)];
+		[chev lineToPoint:NSMakePoint(cx + halfW, cy + halfH)];
+	}
+	[chev setLineWidth:1.05];
+	[chev setLineCapStyle:NSLineCapStyleRound];
+	[chev setLineJoinStyle:NSLineJoinStyleRound];
+	[color setStroke];
+	[chev stroke];
+}
+
+// mode: 0 = icon only, 1 = stacked 2-row speed, 2 = compact refined latency
 static unsigned char *vaneRenderMenuBarIconPNG(
 	int sysProxyOn,
 	int tunOn,
-	int showSpeed,
-	const char *upCStr,
-	const char *downCStr,
+	int mode,
+	const char *primaryCStr,
+	const char *secondaryCStr,
 	int darkOverride,
 	int *isTemplateOut,
 	int *outLen
@@ -165,8 +176,76 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 
 	@autoreleasepool {
 		BOOL isDark = vaneIsDarkAppearance(darkOverride);
-		const CGFloat ptW = showSpeed ? 58.0 : 20.0;
+		NSColor *fg = asTemplate
+			? [NSColor blackColor]
+			: (isDark ? [NSColor colorWithSRGBRed:0.95 green:0.96 blue:0.98 alpha:1.0]
+			          : [NSColor colorWithSRGBRed:0.10 green:0.11 blue:0.13 alpha:1.0]);
+
+		NSString *primaryStr = primaryCStr ? [NSString stringWithUTF8String:primaryCStr] : @"";
+		NSString *secondaryStr = secondaryCStr ? [NSString stringWithUTF8String:secondaryCStr] : @"";
+
+		// Prepare typography & measure dynamic width for latency mode before creating canvas
+		NSFont *regionFont = nil;
+		NSFont *rttFont = nil;
+		NSFont *unitFont = nil;
+		NSDictionary *regionAttrs = nil;
+		NSDictionary *rttAttrs = nil;
+		NSDictionary *unitAttrs = nil;
+		BOOL hasRegion = NO;
+		BOOL hasNumericRTT = NO;
+		CGFloat regionW = 0.0;
+		CGFloat rttW = 0.0;
+		CGFloat unitW = 0.0;
+
 		const CGFloat ptH = 22.0;
+		CGFloat ptW = 20.0;
+
+		if (mode == 1) {
+			// Compact yet uncramped 2-row speed layout:
+			// [0..19] icon | [19..23.5] air | [23.5..28] vector chevron | [29.5..59] tabular speed | [59..61] pad
+			ptW = 61.0;
+		} else if (mode == 2) {
+			regionFont = [NSFont systemFontOfSize:10.0 weight:NSFontWeightSemibold];
+			rttFont = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightMedium];
+			unitFont = [NSFont systemFontOfSize:9.5 weight:NSFontWeightMedium];
+
+			regionAttrs = @{
+				NSFontAttributeName: regionFont,
+				NSForegroundColorAttributeName: [fg colorWithAlphaComponent:0.56],
+			};
+			rttAttrs = @{
+				NSFontAttributeName: rttFont,
+				NSForegroundColorAttributeName: [fg colorWithAlphaComponent:0.94],
+			};
+			unitAttrs = @{
+				NSFontAttributeName: unitFont,
+				NSForegroundColorAttributeName: [fg colorWithAlphaComponent:0.54],
+			};
+
+			hasRegion = [primaryStr length] > 0;
+			hasNumericRTT = ([secondaryStr length] > 0 && ![secondaryStr isEqualToString:@"—"] && ![secondaryStr isEqualToString:@"!"]);
+
+			CGFloat x = 24.0; // [0..19] icon + 5pt clean air
+			if (hasRegion) {
+				regionW = ceil([primaryStr sizeWithAttributes:regionAttrs].width);
+				x += regionW + 4.0; // crisp breathing room between region and RTT
+			}
+			if (hasNumericRTT) {
+				rttW = ceil([secondaryStr sizeWithAttributes:rttAttrs].width);
+				unitW = ceil([@"ms" sizeWithAttributes:unitAttrs].width);
+				// Reserve at least 3-digit trailing slot so 42ms -> 128ms never jitters the menu bar,
+				// while keeping HK and 42 tightly paired with zero awkward chasm.
+				CGFloat minDigits = ceil([@"888" sizeWithAttributes:rttAttrs].width);
+				CGFloat slotW = fmax(rttW, minDigits);
+				x += slotW + 1.0 + unitW;
+			} else {
+				NSString *fallback = [secondaryStr length] > 0 ? secondaryStr : @"—";
+				rttW = ceil([fallback sizeWithAttributes:rttAttrs].width);
+				x += rttW;
+			}
+			ptW = ceil(x + 2.0);
+		}
+
 		const NSInteger pxW = (NSInteger)(ptW * 2.0);
 		const NSInteger pxH = (NSInteger)(ptH * 2.0);
 
@@ -199,39 +278,58 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 		[[NSColor clearColor] set];
 		NSRectFill(NSMakeRect(0, 0, ptW, ptH));
 
-		// 1. Draw crisp full-size tri-fin icon in [0..22, 0..22]
+		// 1. Draw crisp full-size tri-fin icon in [0..20, 0..22]
 		vaneDrawGradientFin(sysProxyOn != 0, tunOn != 0, isDark, asTemplate);
 
-		// 2. Optionally draw ultra-compact two-row stacked speeds in [22..61]
-		if (showSpeed) {
+		// 2. Render speed or latency readout
+		if (mode == 1) {
 			NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
 			[ps setAlignment:NSTextAlignmentRight];
 			[ps setLineBreakMode:NSLineBreakByClipping];
 
-			NSFont *font = [NSFont monospacedDigitSystemFontOfSize:8.2 weight:NSFontWeightMedium];
-			NSColor *fg = asTemplate
-				? [NSColor blackColor]
-				: (isDark ? [NSColor colorWithSRGBRed:0.95 green:0.96 blue:0.98 alpha:1.0]
-				          : [NSColor colorWithSRGBRed:0.10 green:0.11 blue:0.13 alpha:1.0]);
+			NSFont *font = [NSFont monospacedDigitSystemFontOfSize:8.6 weight:NSFontWeightMedium];
+			NSColor *upColor = [fg colorWithAlphaComponent:0.62];
+			NSColor *downColor = [fg colorWithAlphaComponent:0.95];
 
 			NSDictionary *upAttrs = @{
 				NSFontAttributeName: font,
-				NSForegroundColorAttributeName: [fg colorWithAlphaComponent:0.72],
+				NSForegroundColorAttributeName: upColor,
 				NSParagraphStyleAttributeName: ps,
 			};
 			NSDictionary *downAttrs = @{
 				NSFontAttributeName: font,
-				NSForegroundColorAttributeName: [fg colorWithAlphaComponent:0.95],
+				NSForegroundColorAttributeName: downColor,
 				NSParagraphStyleAttributeName: ps,
 			};
 
-			NSString *upStr = upCStr ? [NSString stringWithUTF8String:upCStr] : @"";
-			NSString *downStr = downCStr ? [NSString stringWithUTF8String:downCStr] : @"";
+			// Top row (upload) & bottom row (download) with clean air between rows
+			// and micro-chevrons optically centered on each row's cap-height midline.
+			vaneDrawMicroChevron(25.5, 15.2, YES, [fg colorWithAlphaComponent:0.48]);
+			vaneDrawMicroChevron(25.5, 6.5, NO, [fg colorWithAlphaComponent:0.80]);
 
-			[upStr drawInRect:NSMakeRect(19.0, 10.8, 38.0, 9.8) withAttributes:upAttrs];
-			[downStr drawInRect:NSMakeRect(19.0, 1.8, 38.0, 9.8) withAttributes:downAttrs];
+			[primaryStr drawInRect:NSMakeRect(29.5, 11.4, 29.5, 9.6) withAttributes:upAttrs];
+			[secondaryStr drawInRect:NSMakeRect(29.5, 1.8, 29.5, 9.6) withAttributes:downAttrs];
 
 			[ps release];
+		} else if (mode == 2) {
+			CGFloat x = 24.0;
+			// Share one exact typographic baseline vertically centered on rttFont's capHeight inside 22pt.
+			const CGFloat rttY = round(((ptH - [rttFont capHeight]) * 0.5 + [rttFont descender]) * 2.0) * 0.5;
+			const CGFloat baseline = rttY - [rttFont descender];
+			if (hasRegion) {
+				CGFloat regY = baseline + [regionFont descender];
+				[primaryStr drawAtPoint:NSMakePoint(x, regY) withAttributes:regionAttrs];
+				x += regionW + 4.0;
+			}
+			if (hasNumericRTT) {
+				[secondaryStr drawAtPoint:NSMakePoint(x, rttY) withAttributes:rttAttrs];
+				CGFloat unitY = baseline + [unitFont descender];
+				[@"ms" drawAtPoint:NSMakePoint(x + rttW + 1.0, unitY) withAttributes:unitAttrs];
+			} else {
+				NSString *fallback = [secondaryStr length] > 0 ? secondaryStr : @"—";
+				CGFloat fbY = baseline + [regionFont descender];
+				[fallback drawAtPoint:NSMakePoint(x, fbY) withAttributes:regionAttrs];
+			}
 		}
 
 		[NSGraphicsContext restoreGraphicsState];
@@ -256,15 +354,23 @@ import "C"
 
 import "unsafe"
 
-func renderMenuBarIconPNG(baseIconPNG []byte, sysProxyOn, tunOn, showSpeed bool, upText, downText string) (pngBytes []byte, isTemplate bool) {
-	return renderMenuBarIconPNGWithAppearance(baseIconPNG, sysProxyOn, tunOn, showSpeed, upText, downText, -1)
+type trayDisplayMode int
+
+const (
+	trayModeIcon trayDisplayMode = iota
+	trayModeSpeed
+	trayModeLatency
+)
+
+func renderMenuBarIconPNG(baseIconPNG []byte, sysProxyOn, tunOn bool, mode trayDisplayMode, primaryText, secondaryText string) (pngBytes []byte, isTemplate bool) {
+	return renderMenuBarIconPNGWithAppearance(baseIconPNG, sysProxyOn, tunOn, mode, primaryText, secondaryText, -1)
 }
 
-func renderMenuBarIconPNGWithAppearance(baseIconPNG []byte, sysProxyOn, tunOn, showSpeed bool, upText, downText string, darkOverride int) ([]byte, bool) {
-	cUp := C.CString(upText)
-	cDown := C.CString(downText)
-	defer C.free(unsafe.Pointer(cUp))
-	defer C.free(unsafe.Pointer(cDown))
+func renderMenuBarIconPNGWithAppearance(baseIconPNG []byte, sysProxyOn, tunOn bool, mode trayDisplayMode, primaryText, secondaryText string, darkOverride int) ([]byte, bool) {
+	cPrimary := C.CString(primaryText)
+	cSecondary := C.CString(secondaryText)
+	defer C.free(unsafe.Pointer(cPrimary))
+	defer C.free(unsafe.Pointer(cSecondary))
 
 	b2i := func(v bool) C.int {
 		if v {
@@ -277,9 +383,9 @@ func renderMenuBarIconPNGWithAppearance(baseIconPNG []byte, sysProxyOn, tunOn, s
 	buf := C.vaneRenderMenuBarIconPNG(
 		b2i(sysProxyOn),
 		b2i(tunOn),
-		b2i(showSpeed),
-		cUp,
-		cDown,
+		C.int(mode),
+		cPrimary,
+		cSecondary,
 		C.int(darkOverride),
 		&isTpl,
 		&outLen,

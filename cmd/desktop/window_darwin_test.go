@@ -68,22 +68,28 @@ func TestRenderMenuBarIconPNG(t *testing.T) {
 		name      string
 		proxy     bool
 		tun       bool
-		showSpeed bool
+		mode      trayDisplayMode
+		primary   string
+		secondary string
 		wantTpl   bool
-		wantW     int
+		wantMinW  int
+		wantMaxW  int
 		wantH     int
 	}{
-		{"standby-icon", false, false, false, true, 40, 44},
-		{"proxy-icon", true, false, false, false, 40, 44},
-		{"tun-icon", false, true, false, false, 40, 44},
-		{"both-icon", true, true, false, false, 40, 44},
-		{"both-speed", true, true, true, false, 116, 44},
+		{"standby-icon", false, false, trayModeIcon, "", "", true, 40, 40, 44},
+		{"proxy-icon", true, false, trayModeIcon, "", "", false, 40, 40, 44},
+		{"tun-icon", false, true, trayModeIcon, "", "", false, 40, 40, 44},
+		{"both-icon", true, true, trayModeIcon, "", "", false, 40, 40, 44},
+		{"both-speed", true, true, trayModeSpeed, "420K", "5.8M", false, 122, 122, 44},
+		{"proxy-latency", true, false, trayModeLatency, "HK", "42", false, 120, 170, 44},
+		{"tun-latency-3d", false, true, trayModeLatency, "JP", "128", false, 120, 170, 44},
+		{"latency-noregion", true, false, trayModeLatency, "", "56", false, 96, 140, 44},
 	}
 	for _, tc := range cases {
 		var raw []byte
 		var isTpl bool
 		runOnMainThread(func() {
-			raw, isTpl = renderMenuBarIconPNGWithAppearance(trayTemplateIcon, tc.proxy, tc.tun, tc.showSpeed, "↑ 420K", "↓ 5.8M", 0)
+			raw, isTpl = renderMenuBarIconPNGWithAppearance(trayTemplateIcon, tc.proxy, tc.tun, tc.mode, tc.primary, tc.secondary, 0)
 		})
 		if isTpl != tc.wantTpl {
 			t.Fatalf("%s: expected isTemplate=%v, got %v", tc.name, tc.wantTpl, isTpl)
@@ -96,15 +102,15 @@ func TestRenderMenuBarIconPNG(t *testing.T) {
 			t.Fatalf("%s: decode PNG: %v", tc.name, err)
 		}
 		b := img.Bounds()
-		if b.Dx() != tc.wantW || b.Dy() != tc.wantH {
-			t.Fatalf("%s: expected %dx%d @2x PNG, got %dx%d", tc.name, tc.wantW, tc.wantH, b.Dx(), b.Dy())
+		if b.Dx() < tc.wantMinW || b.Dx() > tc.wantMaxW || b.Dy() != tc.wantH {
+			t.Fatalf("%s: expected width in [%d,%d] and height %d @2x PNG, got %dx%d", tc.name, tc.wantMinW, tc.wantMaxW, tc.wantH, b.Dx(), b.Dy())
 		}
 		// Optional visual preview dump when VANE_DUMP_TRAY_DIR is set
 		if dir := os.Getenv("VANE_DUMP_TRAY_DIR"); dir != "" {
 			_ = os.WriteFile(dir+"/light-"+tc.name+".png", raw, 0o644)
 			var darkRaw []byte
 			runOnMainThread(func() {
-				darkRaw, _ = renderMenuBarIconPNGWithAppearance(trayTemplateIcon, tc.proxy, tc.tun, tc.showSpeed, "↑ 420K", "↓ 5.8M", 1)
+				darkRaw, _ = renderMenuBarIconPNGWithAppearance(trayTemplateIcon, tc.proxy, tc.tun, tc.mode, tc.primary, tc.secondary, 1)
 			})
 			_ = os.WriteFile(dir+"/dark-"+tc.name+".png", darkRaw, 0o644)
 		}

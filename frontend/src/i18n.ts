@@ -3,11 +3,24 @@ export type Lang = 'en' | 'zh'
 const EN = {
   // Navigation
   navTopology: 'Topology',
-  navTraffic: 'Traffic',
+  navTraffic: 'Connections',
   navConfig: 'Config',
   navDoctor: 'Doctor',
   scenes: 'Scenes',
   settings: 'Settings',
+  policyGroup: 'Policy Group',
+  exits: 'Exits',
+  nodesUnit: 'nodes',
+  liveTraffic: 'Live Traffic',
+  noActiveFlows: 'No active flows',
+  hostLabel: 'Host',
+  coreLabel: 'Core',
+  bypassLabel: 'Bypass',
+  isolatedTunnels: 'Isolated Tunnels',
+  engineOverview: 'Engine Overview',
+  testShort: 'Test',
+  traceEllipsis: 'Trace…',
+  openDoctor: 'Full Doctor',
 
   // Core Controls & Metrics
   systemProxy: 'System Proxy',
@@ -81,6 +94,7 @@ const EN = {
   // Settings
   settingsTitle: 'Preferences',
   appearance: 'Appearance',
+  typography: 'Typography',
   themeSystem: 'System',
   themeLight: 'Light',
   themeDark: 'Dark',
@@ -99,11 +113,24 @@ const EN = {
 
 const ZH: Record<keyof typeof EN, string> = {
   navTopology: '拓扑',
-  navTraffic: '流量',
+  navTraffic: '连接',
   navConfig: '配置',
   navDoctor: '诊断',
   scenes: '场景',
   settings: '偏好设置',
+  policyGroup: '策略分组',
+  exits: '出口节点',
+  nodesUnit: '节点',
+  liveTraffic: '实时流量',
+  noActiveFlows: '暂无活跃连接',
+  hostLabel: '本机',
+  coreLabel: '核心引擎',
+  bypassLabel: '直连绕过',
+  isolatedTunnels: '隔离隧道',
+  engineOverview: '引擎概览',
+  testShort: '测速',
+  traceEllipsis: '追踪…',
+  openDoctor: '完整诊断',
 
   systemProxy: '系统代理',
   tunMode: 'TUN',
@@ -171,6 +198,7 @@ const ZH: Record<keyof typeof EN, string> = {
 
   settingsTitle: '偏好设置',
   appearance: '外观主题',
+  typography: '字体搭配',
   themeSystem: '系统',
   themeLight: '浅色',
   themeDark: '深色',

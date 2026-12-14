@@ -1,56 +1,109 @@
 @import "tailwindcss";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/ibm-plex-mono/600.css";
 
-:root {
+:root,
+[data-font="geist"] {
   --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
   --font-mono: "Geist Mono Variable", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+}
 
-  --bg-canvas: #FFFFFF;
-  --bg-sidebar: #F6F6F4;
-  --bg-subtle: #F2F2EF;
-  --bg-hover: rgba(20, 20, 22, 0.042);
+[data-font="inter"] {
+  --font-sans: "Inter Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, monospace;
+}
+
+[data-font="system"] {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+}
+
+[data-font="ibm"] {
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, monospace;
+}
+
+:root {
+
+  /* 95% Monochrome Spatial Canvas Palette (Light) */
+  --bg-canvas: #FAFAFA;
+  --bg-surface: #FFFFFF;
+  --bg-sidebar: #F4F4F5;
+  --bg-subtle: #F4F4F5;
+  --bg-hover: rgba(15, 15, 18, 0.045);
   --bg-active: #FFFFFF;
+  --bg-glass: rgba(255, 255, 255, 0.90);
+  --bg-drawer: rgba(255, 255, 255, 0.94);
 
-  --line: rgba(20, 20, 22, 0.085);
-  --line-strong: rgba(20, 20, 22, 0.16);
+  --dot-color: rgba(15, 15, 18, 0.11);
 
-  --fg: #141416;
-  --fg-2: #5F5F66;
-  --fg-3: #95959D;
+  --line: rgba(15, 15, 18, 0.075);
+  --line-strong: rgba(15, 15, 18, 0.14);
 
-  --ok: #15803D;
-  --ok-soft: rgba(21, 128, 61, 0.10);
-  --ai: #2563EB;
-  --ai-soft: rgba(37, 99, 235, 0.10);
-  --teal: #0F766E;
-  --warn: #B45309;
-  --warn-soft: rgba(180, 83, 9, 0.10);
-  --err: #B91C1C;
-  --err-soft: rgba(185, 28, 28, 0.10);
+  --fg: #0F0F12;
+  --fg-2: #52525B;
+  --fg-3: #A1A1AA;
+
+  /* Core Monolith Card */
+  --core-bg: #111113;
+  --core-fg: #FFFFFF;
+  --core-sub: #A1A1AA;
+  --core-kicker: #71717A;
+  --core-port-stroke: #52525B;
+
+  /* Restrained Semantic Accents (reserved for 6px LEDs & active indicators) */
+  --ok: #10B981;
+  --ok-soft: rgba(16, 185, 129, 0.12);
+  --ai: #3B82F6;
+  --ai-soft: rgba(59, 130, 246, 0.12);
+  --teal: #71717A;
+  --warn: #D97706;
+  --warn-soft: rgba(217, 119, 6, 0.12);
+  --err: #DC2626;
+  --err-soft: rgba(220, 38, 38, 0.10);
 }
 
 [data-theme="dark"] {
-  --bg-canvas: #141416;
-  --bg-sidebar: #0F0F11;
-  --bg-subtle: #1C1C20;
-  --bg-hover: rgba(255, 255, 255, 0.05);
-  --bg-active: #1F1F24;
+  /* 95% Monochrome Spatial Canvas Palette (Dark) */
+  --bg-canvas: #0B0B0D;
+  --bg-surface: #141417;
+  --bg-sidebar: #18181B;
+  --bg-subtle: #1E1E22;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: #27272A;
+  --bg-glass: rgba(20, 20, 23, 0.88);
+  --bg-drawer: rgba(17, 17, 20, 0.94);
 
-  --line: rgba(255, 255, 255, 0.085);
+  --dot-color: rgba(255, 255, 255, 0.10);
+
+  --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.16);
 
-  --fg: #EFEFF2;
-  --fg-2: #9B9BA4;
-  --fg-3: #63636C;
+  --fg: #F4F4F5;
+  --fg-2: #A1A1AA;
+  --fg-3: #71717A;
+
+  --core-bg: #1C1C22;
+  --core-fg: #FAFAFA;
+  --core-sub: #A1A1AA;
+  --core-kicker: #71717A;
+  --core-port-stroke: #71717A;
 
   --ok: #34D399;
-  --ok-soft: rgba(52, 211, 153, 0.13);
+  --ok-soft: rgba(52, 211, 153, 0.14);
   --ai: #60A5FA;
-  --ai-soft: rgba(96, 165, 250, 0.14);
-  --teal: #2DD4BF;
+  --ai-soft: rgba(96, 165, 250, 0.15);
+  --teal: #A1A1AA;
   --warn: #FBBF24;
-  --warn-soft: rgba(251, 191, 36, 0.13);
+  --warn-soft: rgba(251, 191, 36, 0.14);
   --err: #F87171;
   --err-soft: rgba(248, 113, 113, 0.14);
 }
@@ -89,6 +142,13 @@ html, body, #root {
   line-height: 0.94;
 }
 
+/* 20px Railway x Vercel Spatial Dot-Grid Canvas */
+.spatial-grid {
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(var(--dot-color) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
 /* Native macOS / Windows frameless window dragging (Wails v3 best practices) */
 .drag-region {
   --wails-draggable: drag;
@@ -111,14 +171,14 @@ html, body, #root {
 
 /* Subtle flow pulse along active topology rails */
 @keyframes vaneFlow {
-  from { stroke-dashoffset: 36; }
+  from { stroke-dashoffset: 48; }
   to { stroke-dashoffset: 0; }
 }
 
 .rail-pulse {
-  stroke-dasharray: 4 32;
+  stroke-dasharray: 5 43;
   stroke-linecap: round;
-  animation: vaneFlow 2.4s linear infinite;
+  animation: vaneFlow 2.2s linear infinite;
 }
 
 /* Scrollbar refinement */

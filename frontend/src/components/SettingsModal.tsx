@@ -28,10 +28,22 @@ export const SettingsModal: React.FC<Props> = ({
   const lang: Lang = prefs.language
 
   const segBtn = (active: boolean) => ({
-    background: active ? 'var(--bg-canvas)' : 'transparent',
+    background: active ? 'var(--bg-active)' : 'transparent',
     color: active ? 'var(--fg)' : 'var(--fg-2)',
     boxShadow: active ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
   })
+
+  const fontOptions: Array<{
+    id: UIPreferences['font']
+    name: string
+    sub: string
+    family: string
+  }> = [
+    { id: 'geist', name: 'Geist', sub: 'Geist + Geist Mono', family: '"Geist Variable", sans-serif' },
+    { id: 'inter', name: 'Inter', sub: 'Inter + JetBrains Mono', family: '"Inter Variable", sans-serif' },
+    { id: 'system', name: 'Apple SF', sub: 'SF Pro + SF Mono', family: '-apple-system, BlinkMacSystemFont, sans-serif' },
+    { id: 'ibm', name: 'IBM Plex', sub: 'Plex Sans + Plex Mono', family: '"IBM Plex Sans", sans-serif' },
+  ]
 
   return (
     <div
@@ -76,6 +88,41 @@ export const SettingsModal: React.FC<Props> = ({
                   <span>{label}</span>
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Typography (4 curated font pairings) */}
+          <div className="py-3.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'typography')}</span>
+              <span className="text-[11px] text-[var(--fg-3)] mono">
+                {fontOptions.find((f) => f.id === (prefs.font || 'geist'))?.sub}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {fontOptions.map((f) => {
+                const active = (prefs.font || 'geist') === f.id
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => onUpdatePrefs({ ...prefs, font: f.id })}
+                    className="px-3 py-2 rounded-lg border text-left cursor-pointer transition-all"
+                    style={{
+                      fontFamily: f.family,
+                      background: active ? 'var(--bg-surface)' : 'var(--bg-sidebar)',
+                      borderColor: active ? 'var(--fg)' : 'var(--line)',
+                      boxShadow: active ? '0 1px 3px rgba(0,0,0,0.06)' : 'none',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12.5px] font-semibold text-[var(--fg)]">{f.name}</span>
+                      <span className="text-[11px] text-[var(--fg-3)] tabular-nums">38 ms</span>
+                    </div>
+                    <div className="text-[10.5px] text-[var(--fg-3)] mt-0.5 truncate">{f.sub}</div>
+                  </button>
+                )
+              })}
             </div>
           </div>
 

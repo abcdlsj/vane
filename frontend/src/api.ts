@@ -5,6 +5,7 @@ import type {
   DoctorReport,
   EventRecord,
   RevisionRecord,
+  SubscriptionRefreshResult,
   TopologySnapshot,
   TraceResult,
   UIPreferences,
@@ -82,6 +83,14 @@ export const api = {
   updateCheck: () => request<UpdateStatus>('/updater/check', { method: 'POST' }),
   updateApply: () => request<UpdateStatus>('/updater/apply', { method: 'POST' }),
   updateRestart: () => request<UpdateStatus>('/updater/restart', { method: 'POST' }),
+  getAutoStart: () => request<{ enabled: boolean }>('/autostart'),
+  setAutoStart: (enabled: boolean) =>
+    request<{ enabled: boolean }>('/autostart', { method: 'POST', body: JSON.stringify({ enabled }) }),
+  refreshSubscription: (url: string) =>
+    request<SubscriptionRefreshResult>('/v1/subscriptions/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
 }
 
 export function formatBytesPerSec(bps: number): string {

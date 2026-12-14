@@ -27,6 +27,8 @@ export const SettingsModal: React.FC<Props> = ({
 }) => {
   const [upd, setUpd] = useState<UpdateStatus | null>(null)
   const [checkedOnce, setCheckedOnce] = useState(false)
+  const [autoStart, setAutoStart] = useState(false)
+  const [autoStartBusy, setAutoStartBusy] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -40,12 +42,30 @@ export const SettingsModal: React.FC<Props> = ({
         .catch(() => {})
     }
     load()
+    api
+      .getAutoStart()
+      .then((res) => {
+        if (alive) setAutoStart(Boolean(res.enabled))
+      })
+      .catch(() => {})
     const timer = window.setInterval(load, 1500)
     return () => {
       alive = false
       window.clearInterval(timer)
     }
   }, [open])
+
+  const handleToggleAutoStart = async () => {
+    setAutoStartBusy(true)
+    try {
+      const res = await api.setAutoStart(!autoStart)
+      setAutoStart(Boolean(res.enabled))
+    } catch {
+      // ignore
+    } finally {
+      setAutoStartBusy(false)
+    }
+  }
 
   if (!open) return null
   const lang: Lang = prefs.language
@@ -258,6 +278,23 @@ export const SettingsModal: React.FC<Props> = ({
               <span
                 className="block w-4 h-4 rounded-full bg-white shadow-sm transition-transform"
                 style={{ transform: tunEnabled ? 'translateX(21px)' : 'translateX(3px)' }}
+              />
+            </button>
+          </div>
+
+          {/* Launch at Login */}
+          <div className="py-3.5 flex items-center justify-between gap-4">
+            <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'launchAtLogin')}</span>
+            <button
+              type="button"
+              disabled={autoStartBusy}
+              onClick={() => void handleToggleAutoStart()}
+              className="w-10 h-5.5 rounded-full relative transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+              style={{ background: autoStart ? 'var(--ok)' : 'var(--line-strong)' }}
+            >
+              <span
+                className="block w-4 h-4 rounded-full bg-white shadow-sm transition-transform"
+                style={{ transform: autoStart ? 'translateX(21px)' : 'translateX(3px)' }}
               />
             </button>
           </div>

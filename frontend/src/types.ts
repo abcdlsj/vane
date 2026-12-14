@@ -136,7 +136,14 @@ export interface ConfigBundle {
   validation: ValidateResult
   config: {
     scenes: Array<{ id: string; name: string }>
+    providers?: Array<{ name: string; url: string; enabled: boolean }>
   }
+}
+
+export interface SubscriptionRefreshResult {
+  url: string
+  node_count: number
+  apply: ApplyResult
 }
 
 export interface TraceResult {

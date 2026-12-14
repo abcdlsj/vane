@@ -116,6 +116,11 @@ const EN = {
   menuBarLatency: 'Latency',
   tunSetting: 'TUN Mode',
   sysProxySetting: 'System Proxy',
+  launchAtLogin: 'Launch at Login',
+  subscriptionLabel: 'Subscription',
+  subscriptionPlaceholder: 'Clash / Mihomo subscription URL (https://…)',
+  refreshSubscription: 'Update Nodes',
+  refreshingSub: 'Updating…',
 
   // Popover
   popBenchmark: 'Benchmark',
@@ -231,6 +236,11 @@ const ZH: Record<keyof typeof EN, string> = {
   menuBarLatency: '延迟',
   tunSetting: 'TUN 接管',
   sysProxySetting: '系统代理',
+  launchAtLogin: '开机自启',
+  subscriptionLabel: '远程订阅',
+  subscriptionPlaceholder: '输入 Clash / Mihomo 订阅链接 (https://…)',
+  refreshSubscription: '更新订阅',
+  refreshingSub: '拉取中…',
 
   popBenchmark: '测速',
   popConsole: '打开主窗口',

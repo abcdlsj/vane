@@ -8,7 +8,7 @@ import (
 )
 
 func hideSubprocessWindow(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow: true,
-	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 }
+
+func reapOrphanSingBox(_ string) {}

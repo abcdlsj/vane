@@ -11,6 +11,7 @@ import {
   HistoryIcon,
   PlayIcon,
   RotateCcwIcon,
+  RotateCwIcon,
   ShieldCheckIcon,
 } from './Icons'
 
@@ -27,6 +28,8 @@ export const ConfigView: React.FC<Props> = ({ lang, onApplied }) => {
   const [subTab, setSubTab] = useState<'yaml' | 'compiled' | 'diff' | 'revisions'>('yaml')
   const [statusBanner, setStatusBanner] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [subUrl, setSubUrl] = useState('')
+  const [refreshingSub, setRefreshingSub] = useState(false)
 
   const load = async () => {
     const [cfg, revs] = await Promise.all([api.getConfig(), api.revisions(20)])
@@ -34,6 +37,10 @@ export const ConfigView: React.FC<Props> = ({ lang, onApplied }) => {
     setDraftYAML(cfg.yaml)
     setValidation(cfg.validation)
     setRevisions(revs)
+    const firstProvider = cfg.config?.providers?.find((p) => p.url)
+    if (firstProvider?.url) {
+      setSubUrl((prev) => prev || firstProvider.url)
+    }
   }
 
   useEffect(() => {
@@ -117,6 +124,29 @@ export const ConfigView: React.FC<Props> = ({ lang, onApplied }) => {
     }
   }
 
+  const handleRefreshSubscription = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!subUrl.trim() && !bundle?.config?.providers?.some((p) => p.enabled && p.url)) return
+    setRefreshingSub(true)
+    setStatusBanner(null)
+    try {
+      const res = await api.refreshSubscription(subUrl.trim())
+      setStatusBanner({
+        ok: true,
+        text:
+          lang === 'zh'
+            ? `订阅已更新 · 同步 ${res.node_count} 个节点 (rev #${res.apply.revision})`
+            : `Subscription updated · ${res.node_count} nodes synced (rev #${res.apply.revision})`,
+      })
+      await load()
+      await onApplied()
+    } catch (err) {
+      setStatusBanner({ ok: false, text: String(err) })
+    } finally {
+      setRefreshingSub(false)
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -152,6 +182,31 @@ export const ConfigView: React.FC<Props> = ({ lang, onApplied }) => {
           </button>
         </div>
       </header>
+
+      {/* Subscription Sync Bar */}
+      <form
+        onSubmit={handleRefreshSubscription}
+        className="flex flex-wrap items-center gap-2.5 p-2.5 rounded-xl border border-[var(--line)] bg-[var(--bg-canvas)]"
+      >
+        <span className="pl-1.5 text-[11px] font-semibold uppercase tracking-[0.07em] text-[var(--fg-3)] shrink-0">
+          {t(lang, 'subscriptionLabel')}
+        </span>
+        <input
+          type="url"
+          value={subUrl}
+          onChange={(e) => setSubUrl(e.target.value)}
+          placeholder={t(lang, 'subscriptionPlaceholder')}
+          className="flex-1 min-w-[240px] h-8 px-3 rounded-lg text-[12px] mono bg-[var(--bg-surface)] border border-[var(--line)] focus:outline-none focus:border-[var(--line-strong)] transition-colors"
+        />
+        <button
+          type="submit"
+          disabled={refreshingSub || busy || !subUrl.trim()}
+          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[12px] font-medium whitespace-nowrap shrink-0 border border-[var(--line-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] active:scale-[0.97] cursor-pointer transition-all disabled:opacity-50"
+        >
+          <RotateCwIcon size={12.5} strokeWidth={2} className={refreshingSub ? 'animate-spin' : ''} />
+          <span>{refreshingSub ? t(lang, 'refreshingSub') : t(lang, 'refreshSubscription')}</span>
+        </button>
+      </form>
 
       {/* Invariants Inline Strip */}
       {validation && (
@@ -204,7 +259,30 @@ export const ConfigView: React.FC<Props> = ({ lang, onApplied }) => {
             ] as const
           ).map(([key, label, Icon]) => {
             const active = subTab === key
-            return (
+            const handleRefreshSubscription = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!subUrl.trim() && !bundle?.config?.providers?.some((p) => p.enabled && p.url)) return
+    setRefreshingSub(true)
+    setStatusBanner(null)
+    try {
+      const res = await api.refreshSubscription(subUrl.trim())
+      setStatusBanner({
+        ok: true,
+        text:
+          lang === 'zh'
+            ? `订阅已更新 · 同步 ${res.node_count} 个节点 (rev #${res.apply.revision})`
+            : `Subscription updated · ${res.node_count} nodes synced (rev #${res.apply.revision})`,
+      })
+      await load()
+      await onApplied()
+    } catch (err) {
+      setStatusBanner({ ok: false, text: String(err) })
+    } finally {
+      setRefreshingSub(false)
+    }
+  }
+
+  return (
               <button
                 key={key}
                 type="button"

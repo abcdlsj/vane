@@ -47,8 +47,14 @@ bash "${ROOT_DIR}/scripts/build-macos-app.sh"
 
 echo "==> Replacing ${TARGET}..."
 osascript -e "tell application \"${APP_NAME}\" to quit" 2>/dev/null || true
+for _ in $(seq 1 20); do
+  pgrep -x "$APP_NAME" >/dev/null 2>&1 || break
+  sleep 0.1
+done
 pkill -x "$APP_NAME" 2>/dev/null || true
-sleep 0.5
+# Reap any orphaned bundled sing-box process left behind by a force-quit
+pkill -f "${TARGET}/Contents/Resources/sing-box" 2>/dev/null || true
+sleep 0.3
 
 rm -rf "$TARGET"
 ditto "$BUILT_APP" "$TARGET"

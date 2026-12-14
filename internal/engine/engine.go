@@ -675,6 +675,7 @@ func (s *SingBoxEngine) stopLocked() {
 
 func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, cfgPath string) error {
 	s.stopLocked()
+	reapOrphanSingBox(cfgPath)
 
 	logPath := filepath.Join(s.workDir, "sing-box.log")
 	lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)

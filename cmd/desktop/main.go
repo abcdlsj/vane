@@ -263,6 +263,26 @@ func main() {
 			r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
 			apiHandler.ServeHTTP(w, r2)
 			return
+		case r.URL.Path == "/api/autostart" && r.Method == http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": isAutoStartEnabled()})
+			return
+		case r.URL.Path == "/api/autostart" && r.Method == http.MethodPost:
+			var req struct {
+				Enabled bool `json:"enabled"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if err := setAutoStartEnabled(req.Enabled); err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": isAutoStartEnabled()})
+			return
 		case r.URL.Path == "/api/updater/status" && r.Method == http.MethodGet:
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(upd.Status())

@@ -201,9 +201,9 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 		CGFloat ptW = 20.0;
 
 		if (mode == 1) {
-			// Compact yet uncramped 2-row speed layout:
-			// [0..19] icon | [19..23.5] air | [23.5..28] vector chevron | [29.5..59] tabular speed | [59..61] pad
-			ptW = 61.0;
+			// Compact yet uncramped 2-row speed layout with strict 2-column [number | unit] alignment:
+			// [0..19] icon | [19..23.5] air | [23.5..27.5] chevron | [29..51.5] right-aligned num | [52.2..60.5] left-aligned unit | [60.5..62] pad
+			ptW = 62.0;
 		} else if (mode == 2) {
 			regionFont = [NSFont systemFontOfSize:10.0 weight:NSFontWeightSemibold];
 			rttFont = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightMedium];
@@ -283,23 +283,58 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 
 		// 2. Render speed or latency readout
 		if (mode == 1) {
-			NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
-			[ps setAlignment:NSTextAlignmentRight];
-			[ps setLineBreakMode:NSLineBreakByClipping];
+			NSMutableParagraphStyle *rightPS = [[NSMutableParagraphStyle alloc] init];
+			[rightPS setAlignment:NSTextAlignmentRight];
+			[rightPS setLineBreakMode:NSLineBreakByClipping];
 
-			NSFont *font = [NSFont monospacedDigitSystemFontOfSize:8.6 weight:NSFontWeightMedium];
-			NSColor *upColor = [fg colorWithAlphaComponent:0.62];
-			NSColor *downColor = [fg colorWithAlphaComponent:0.95];
+			NSMutableParagraphStyle *leftPS = [[NSMutableParagraphStyle alloc] init];
+			[leftPS setAlignment:NSTextAlignmentLeft];
+			[leftPS setLineBreakMode:NSLineBreakByClipping];
 
-			NSDictionary *upAttrs = @{
-				NSFontAttributeName: font,
-				NSForegroundColorAttributeName: upColor,
-				NSParagraphStyleAttributeName: ps,
+			NSFont *numFont = [NSFont monospacedDigitSystemFontOfSize:8.6 weight:NSFontWeightMedium];
+			NSFont *uFont = [NSFont systemFontOfSize:8.0 weight:NSFontWeightMedium];
+
+			NSColor *upNumColor = [fg colorWithAlphaComponent:0.64];
+			NSColor *upUnitColor = [fg colorWithAlphaComponent:0.48];
+			NSColor *downNumColor = [fg colorWithAlphaComponent:0.95];
+			NSColor *downUnitColor = [fg colorWithAlphaComponent:0.66];
+
+			NSDictionary *upNumAttrs = @{
+				NSFontAttributeName: numFont,
+				NSForegroundColorAttributeName: upNumColor,
+				NSParagraphStyleAttributeName: rightPS,
 			};
-			NSDictionary *downAttrs = @{
-				NSFontAttributeName: font,
-				NSForegroundColorAttributeName: downColor,
-				NSParagraphStyleAttributeName: ps,
+			NSDictionary *upUnitAttrs = @{
+				NSFontAttributeName: uFont,
+				NSForegroundColorAttributeName: upUnitColor,
+				NSParagraphStyleAttributeName: leftPS,
+			};
+			NSDictionary *downNumAttrs = @{
+				NSFontAttributeName: numFont,
+				NSForegroundColorAttributeName: downNumColor,
+				NSParagraphStyleAttributeName: rightPS,
+			};
+			NSDictionary *downUnitAttrs = @{
+				NSFontAttributeName: uFont,
+				NSForegroundColorAttributeName: downUnitColor,
+				NSParagraphStyleAttributeName: leftPS,
+			};
+
+			void (^drawSpeedRow)(NSString *, CGFloat, NSDictionary *, NSDictionary *) = ^(NSString *str, CGFloat y, NSDictionary *nAttrs, NSDictionary *uAttrs) {
+				NSString *numPart = str;
+				NSString *unitPart = @"";
+				if ([str length] >= 2) {
+					unichar last = [str characterAtIndex:[str length] - 1];
+					if (last == 'B' || last == 'K' || last == 'M' || last == 'G') {
+						numPart = [str substringToIndex:[str length] - 1];
+						unitPart = [str substringFromIndex:[str length] - 1];
+					}
+				}
+				// Align both number and unit on the same optical baseline in fixed columns
+				[numPart drawInRect:NSMakeRect(29.0, y, 22.5, 9.6) withAttributes:nAttrs];
+				if ([unitPart length] > 0) {
+					[unitPart drawInRect:NSMakeRect(52.3, y - 0.3, 8.5, 9.6) withAttributes:uAttrs];
+				}
 			};
 
 			// Top row (upload) & bottom row (download) with clean air between rows
@@ -307,10 +342,11 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 			vaneDrawMicroChevron(25.5, 15.2, YES, [fg colorWithAlphaComponent:0.48]);
 			vaneDrawMicroChevron(25.5, 6.5, NO, [fg colorWithAlphaComponent:0.80]);
 
-			[primaryStr drawInRect:NSMakeRect(29.5, 11.4, 29.5, 9.6) withAttributes:upAttrs];
-			[secondaryStr drawInRect:NSMakeRect(29.5, 1.8, 29.5, 9.6) withAttributes:downAttrs];
+			drawSpeedRow(primaryStr, 11.4, upNumAttrs, upUnitAttrs);
+			drawSpeedRow(secondaryStr, 1.8, downNumAttrs, downUnitAttrs);
 
-			[ps release];
+			[rightPS release];
+			[leftPS release];
 		} else if (mode == 2) {
 			CGFloat x = 24.0;
 			// Share one exact typographic baseline vertically centered on rttFont's capHeight inside 22pt.

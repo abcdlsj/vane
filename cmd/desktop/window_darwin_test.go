@@ -80,7 +80,7 @@ func TestRenderMenuBarIconPNG(t *testing.T) {
 		{"proxy-icon", true, false, trayModeIcon, "", "", false, 40, 40, 44},
 		{"tun-icon", false, true, trayModeIcon, "", "", false, 40, 40, 44},
 		{"both-icon", true, true, trayModeIcon, "", "", false, 40, 40, 44},
-		{"both-speed", true, true, trayModeSpeed, "420K", "5.8M", false, 122, 122, 44},
+		{"both-speed", true, true, trayModeSpeed, "420K", "5.8M", false, 124, 124, 44},
 		{"proxy-latency", true, false, trayModeLatency, "HK", "42", false, 120, 170, 44},
 		{"tun-latency-3d", false, true, trayModeLatency, "JP", "128", false, 120, 170, 44},
 		{"latency-noregion", true, false, trayModeLatency, "", "56", false, 96, 140, 44},

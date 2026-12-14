@@ -404,17 +404,20 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 		inbounds = append(inbounds, mixedIn)
 	}
 	if cfg.Base.TUN.Enabled {
-		inbounds = append(inbounds, map[string]any{
+		tunIn := map[string]any{
 			"type":                  "tun",
 			"tag":                   "tun-in",
-			"interface_name":        cfg.Base.TUN.InterfaceName,
 			"address":               []string{cfg.Base.TUN.Inet4Address},
 			"mtu":                   cfg.Base.TUN.MTU,
 			"auto_route":            cfg.Base.TUN.AutoRoute,
 			"strict_route":          cfg.Base.TUN.StrictRoute,
 			"stack":                 cfg.Base.TUN.Stack,
 			"route_exclude_address": excludes,
-		})
+		}
+		if iface := strings.TrimSpace(cfg.Base.TUN.InterfaceName); iface != "" {
+			tunIn["interface_name"] = iface
+		}
+		inbounds = append(inbounds, tunIn)
 	}
 
 	// Outbounds: Groups first, then concrete nodes, then direct

@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -618,7 +619,7 @@ func (s *SingBoxEngine) checkJSON(path string) error {
 	hideSubprocessWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("sing-box check failed: %s (%w)", string(bytes.TrimSpace(out)), err)
+		return fmt.Errorf("sing-box check failed: %s (%w)", stripANSI(string(bytes.TrimSpace(out))), err)
 	}
 	return nil
 }
@@ -676,6 +677,19 @@ func (s *SingBoxEngine) stopLocked() {
 func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, cfgPath string) error {
 	s.stopLocked()
 	reapOrphanSingBox(cfgPath)
+
+	// On macOS, if the configured TUN interface_name (e.g. utun1500) is still
+	// held by another VPN/proxy or lingering kernel socket after stopping our
+	// own sing-box, wait briefly for kernel teardown and then fall back to
+	// kernel auto-allocation (omitting interface_name) so sing-box doesn't
+	// crash with "configure tun interface: Connect: resource busy".
+	if runtime.GOOS == "darwin" && cfg.Base.TUN.Enabled {
+		if iface := strings.TrimSpace(cfg.Base.TUN.InterfaceName); iface != "" {
+			if waitInterfaceBusy(iface, 400*time.Millisecond) {
+				_ = omitTUNInterfaceName(cfgPath)
+			}
+		}
+	}
 
 	logPath := filepath.Join(s.workDir, "sing-box.log")
 	lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -1038,6 +1052,66 @@ func healthFromRTT(rtt int) model.HealthState {
 	return model.HealthOK
 }
 
+var ansiEscapeRE = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+
+func stripANSI(s string) string {
+	return ansiEscapeRE.ReplaceAllString(s, "")
+}
+
+// waitInterfaceBusy returns true if the network interface still exists after
+// waiting up to maxWait for any just-terminated process to release it.
+func waitInterfaceBusy(name string, maxWait time.Duration) bool {
+	if _, err := net.InterfaceByName(name); err != nil {
+		return false
+	}
+	deadline := time.Now().Add(maxWait)
+	for time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		if _, err := net.InterfaceByName(name); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// omitTUNInterfaceName strips interface_name from the tun inbound in the
+// compiled runtime sing-box.json so macOS auto-allocates the next free utunN.
+func omitTUNInterfaceName(cfgPath string) error {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	inbounds, ok := doc["inbounds"].([]any)
+	if !ok {
+		return nil
+	}
+	changed := false
+	for _, item := range inbounds {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if m["type"] == "tun" {
+			if _, has := m["interface_name"]; has {
+				delete(m, "interface_name")
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	updated, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(cfgPath, updated, 0o600)
+}
+
 func readLogTail(path string, maxBytes int) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -1046,7 +1120,7 @@ func readLogTail(path string, maxBytes int) string {
 	if len(b) > maxBytes {
 		b = b[len(b)-maxBytes:]
 	}
-	return strings.TrimSpace(string(b))
+	return strings.TrimSpace(stripANSI(string(b)))
 }
 
 func (s *SingBoxEngine) Reload(ctx context.Context, cfg model.VaneConfig, compiledJSON string) (string, error) {

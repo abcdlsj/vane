@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,5 +99,32 @@ func TestSingBoxEngineLiveParallelLifecycle(t *testing.T) {
 	_, _, _, _, series := eng.TrafficStats()
 	if len(series) == 0 {
 		t.Fatalf("expected at least 1 real /traffic telemetry sample from sing-box")
+	}
+}
+
+func TestStripANSIAndOmitBusyTUNInterfaceName(t *testing.T) {
+	raw := "\x1b[33mWARN\x1b[0m[0000] test \x1b[31mFATAL\x1b[0m[0000] configure tun interface: Connect: resource busy"
+	want := "WARN[0000] test FATAL[0000] configure tun interface: Connect: resource busy"
+	if got := stripANSI(raw); got != want {
+		t.Fatalf("stripANSI mismatch:\ngot:  %q\nwant: %q", got, want)
+	}
+
+	p := filepath.Join(t.TempDir(), "sing-box.json")
+	src := `{"inbounds":[{"type":"mixed","tag":"mixed-in"},{"type":"tun","tag":"tun-in","interface_name":"utun1500"}]}`
+	if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := omitTUNInterfaceName(p); err != nil {
+		t.Fatalf("omitTUNInterfaceName: %v", err)
+	}
+	after, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(after), "interface_name") {
+		t.Fatalf("expected interface_name to be removed, got: %s", string(after))
+	}
+	if !strings.Contains(string(after), `"tun-in"`) {
+		t.Fatalf("expected tun-in to remain, got: %s", string(after))
 	}
 }

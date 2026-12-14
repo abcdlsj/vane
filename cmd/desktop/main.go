@@ -199,6 +199,23 @@ func main() {
 		})
 	}
 
+	openMainWindow := func(tab string) {
+		if mainWin == nil {
+			return
+		}
+		if tab != "" {
+			mainWin.ExecJS(fmt.Sprintf("window.location.hash = '#/%s';", tab))
+		}
+		showAndActivateWindow(mainWin, ensureWebView, 120*time.Millisecond)
+		if popWin != nil {
+			// Hide the popover after mainWin is scheduled to show & activate on the
+			// main thread so Vane never drops to zero visible windows mid-transition.
+			application.InvokeAsync(func() {
+				popWin.Hide()
+			})
+		}
+	}
+
 	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/api/v1/"):
@@ -213,16 +230,7 @@ func main() {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case r.URL.Path == "/api/window/show-main" && r.Method == http.MethodPost:
-			tab := r.URL.Query().Get("tab")
-			if popWin != nil {
-				popWin.Hide()
-			}
-			if mainWin != nil {
-				if tab != "" {
-					mainWin.ExecJS(fmt.Sprintf("window.location.hash = '#/%s';", tab))
-				}
-				showAndActivateWindow(mainWin, ensureWebView, 120*time.Millisecond)
-			}
+			openMainWindow(r.URL.Query().Get("tab"))
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case r.URL.Path == "/api/popover/height" && r.Method == http.MethodPost:
@@ -281,6 +289,10 @@ func main() {
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBarHidden,
 			Backdrop: application.MacBackdropNormal,
+			CollectionBehavior: application.MacWindowCollectionBehaviorMoveToActiveSpace |
+				application.MacWindowCollectionBehaviorManaged |
+				application.MacWindowCollectionBehaviorFullScreenPrimary |
+				application.MacWindowCollectionBehaviorParticipatesInCycle,
 		},
 	})
 	ensureWebView = attachNativeWebViewConfig(app, mainWin)
@@ -335,8 +347,7 @@ func main() {
 
 	menu := app.NewMenu()
 	menu.Add("Open Vane Console").OnClick(func(*application.Context) {
-		popWin.Hide()
-		showAndActivateWindow(mainWin, ensureWebView, 120*time.Millisecond)
+		openMainWindow("")
 	})
 	menu.Add("Run Benchmark").OnClick(func(*application.Context) {
 		if embedded != nil {

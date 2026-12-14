@@ -259,11 +259,14 @@ static int vaneConfigureNativeWindowWebView(void *nsWindowPtr, int *refreshUnloc
 }
 
 static void vaneActivateApp(void) {
-	if ([NSApp respondsToSelector:@selector(activate)]) {
-		[NSApp activate];
-	} else {
-		[NSApp activateIgnoringOtherApps:YES];
+	if ([NSApp isHidden]) {
+		[NSApp unhide:nil];
 	}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	[[NSRunningApplication currentApplication] activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+	[NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
 }
 
 static int vaneActivateWindow(void *nsWindowPtr) {
@@ -273,10 +276,14 @@ static int vaneActivateWindow(void *nsWindowPtr) {
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
 		vaneInstallTrafficLightKeeper(window);
-		if ([window isVisible] && [NSApp isActive] && [window isKeyWindow]) {
+		if ([window isMiniaturized]) {
+			[window deminiaturize:nil];
+		}
+		if ([window isVisible] && [NSApp isActive] && [window isKeyWindow] && [window isOnActiveSpace]) {
 			return 0;
 		}
 		vaneActivateApp();
+		[window orderFrontRegardless];
 		[window makeKeyAndOrderFront:nil];
 		return 1;
 	}
@@ -288,10 +295,11 @@ static int vaneActivateWindowIfVisible(void *nsWindowPtr) {
 	}
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
-		if (![window isVisible] || ([NSApp isActive] && [window isKeyWindow])) {
+		if (![window isVisible] || ([NSApp isActive] && [window isKeyWindow] && [window isOnActiveSpace])) {
 			return 0;
 		}
 		vaneActivateApp();
+		[window orderFrontRegardless];
 		[window makeKeyAndOrderFront:nil];
 		return 1;
 	}

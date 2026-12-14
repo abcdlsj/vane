@@ -140,8 +140,8 @@ static void vaneDrawGradientFin(BOOL sysProxyOn, BOOL tunOn, BOOL isDark, BOOL a
 // and better aligned than Unicode arrows in tiny stacked menu bar readouts.
 static void vaneDrawMicroChevron(CGFloat cx, CGFloat cy, BOOL up, NSColor *color) {
 	NSBezierPath *chev = [NSBezierPath bezierPath];
-	const CGFloat halfW = 2.15;
-	const CGFloat halfH = 1.25;
+	const CGFloat halfW = 1.85;
+	const CGFloat halfH = 1.05;
 	if (up) {
 		[chev moveToPoint:NSMakePoint(cx - halfW, cy - halfH)];
 		[chev lineToPoint:NSMakePoint(cx, cy + halfH)];
@@ -151,11 +151,25 @@ static void vaneDrawMicroChevron(CGFloat cx, CGFloat cy, BOOL up, NSColor *color
 		[chev lineToPoint:NSMakePoint(cx, cy - halfH)];
 		[chev lineToPoint:NSMakePoint(cx + halfW, cy + halfH)];
 	}
-	[chev setLineWidth:1.05];
+	[chev setLineWidth:1.0];
 	[chev setLineCapStyle:NSLineCapStyleRound];
 	[chev setLineJoinStyle:NSLineJoinStyleRound];
 	[color setStroke];
 	[chev stroke];
+}
+
+static void vaneSplitSpeedToken(NSString *str, NSString **numOut, NSString **unitOut) {
+	NSString *numPart = str ?: @"";
+	NSString *unitPart = @"";
+	if ([numPart length] >= 2) {
+		unichar last = [numPart characterAtIndex:[numPart length] - 1];
+		if (last == 'B' || last == 'K' || last == 'M' || last == 'G') {
+			unitPart = [numPart substringFromIndex:[numPart length] - 1];
+			numPart = [numPart substringToIndex:[numPart length] - 1];
+		}
+	}
+	if (numOut) *numOut = numPart;
+	if (unitOut) *unitOut = unitPart;
 }
 
 // mode: 0 = icon only, 1 = stacked 2-row speed, 2 = compact refined latency
@@ -184,7 +198,7 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 		NSString *primaryStr = primaryCStr ? [NSString stringWithUTF8String:primaryCStr] : @"";
 		NSString *secondaryStr = secondaryCStr ? [NSString stringWithUTF8String:secondaryCStr] : @"";
 
-		// Prepare typography & measure dynamic width for latency mode before creating canvas
+		// Prepare typography & measure dynamic width for speed / latency modes before creating canvas
 		NSFont *regionFont = nil;
 		NSFont *rttFont = nil;
 		NSFont *unitFont = nil;
@@ -197,13 +211,62 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 		CGFloat rttW = 0.0;
 		CGFloat unitW = 0.0;
 
+		NSFont *speedNumFont = nil;
+		NSFont *speedUnitFont = nil;
+		NSDictionary *upNumAttrs = nil;
+		NSDictionary *upUnitAttrs = nil;
+		NSDictionary *downNumAttrs = nil;
+		NSDictionary *downUnitAttrs = nil;
+		NSString *upNum = @"";
+		NSString *upUnit = @"";
+		NSString *downNum = @"";
+		NSString *downUnit = @"";
+		CGFloat speedNumSlotW = 0.0;
+		CGFloat speedUnitSlotW = 0.0;
+		const CGFloat speedChevX = 23.0;
+		const CGFloat speedNumX = 27.5;
+		const CGFloat speedUnitGap = 0.8;
+
 		const CGFloat ptH = 22.0;
 		CGFloat ptW = 20.0;
 
 		if (mode == 1) {
-			// Compact yet uncramped 2-row speed layout with strict 2-column [number | unit] alignment:
-			// [0..19] icon | [19..23.5] air | [23.5..27.5] chevron | [29..51.5] right-aligned num | [52.2..60.5] left-aligned unit | [60.5..62] pad
-			ptW = 62.0;
+			speedNumFont = [NSFont monospacedDigitSystemFontOfSize:8.5 weight:NSFontWeightMedium];
+			speedUnitFont = [NSFont systemFontOfSize:7.5 weight:NSFontWeightMedium];
+
+			upNumAttrs = @{
+				NSFontAttributeName: speedNumFont,
+				NSForegroundColorAttributeName: [fg colorWithAlphaComponent:0.76],
+			};
+			upUnitAttrs = @{
+				NSFontAttributeName: speedUnitFont,
+				NSForegroundColorAttributeName: [fg colorWithAlphaComponent:0.62],
+			};
+			downNumAttrs = @{
+				NSFontAttributeName: speedNumFont,
+				NSForegroundColorAttributeName: [fg colorWithAlphaComponent:0.96],
+			};
+			downUnitAttrs = @{
+				NSFontAttributeName: speedUnitFont,
+				NSForegroundColorAttributeName: [fg colorWithAlphaComponent:0.78],
+			};
+
+			vaneSplitSpeedToken(primaryStr, &upNum, &upUnit);
+			vaneSplitSpeedToken(secondaryStr, &downNum, &downUnit);
+
+			CGFloat upNumW = ceil([upNum sizeWithAttributes:upNumAttrs].width);
+			CGFloat downNumW = ceil([downNum sizeWithAttributes:downNumAttrs].width);
+			speedNumSlotW = fmax(upNumW, downNumW);
+
+			CGFloat upUnitW = [upUnit length] > 0 ? ceil([upUnit sizeWithAttributes:upUnitAttrs].width) : 0.0;
+			CGFloat downUnitW = [downUnit length] > 0 ? ceil([downUnit sizeWithAttributes:downUnitAttrs].width) : 0.0;
+			speedUnitSlotW = fmax(upUnitW, downUnitW);
+
+			CGFloat rightEdge = speedNumX + speedNumSlotW;
+			if (speedUnitSlotW > 0.0) {
+				rightEdge += speedUnitGap + speedUnitSlotW;
+			}
+			ptW = ceil(rightEdge + 1.5);
 		} else if (mode == 2) {
 			regionFont = [NSFont systemFontOfSize:10.0 weight:NSFontWeightSemibold];
 			rttFont = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightMedium];
@@ -283,70 +346,31 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 
 		// 2. Render speed or latency readout
 		if (mode == 1) {
-			NSMutableParagraphStyle *rightPS = [[NSMutableParagraphStyle alloc] init];
-			[rightPS setAlignment:NSTextAlignmentRight];
-			[rightPS setLineBreakMode:NSLineBreakByClipping];
+			// Stack two rows symmetrically around y=11.0 (total optical span ~14.6pt, matching the fin & native macOS icons),
+			// aligning chevrons to exact cap-height midlines and units to exact text baselines.
+			const CGFloat capH = [speedNumFont capHeight];
+			const CGFloat rowGap = 2.4;
+			const CGFloat topBaseline = round((ptH * 0.5 + rowGap * 0.5) * 2.0) * 0.5;
+			const CGFloat botBaseline = round((ptH * 0.5 - rowGap * 0.5 - capH) * 2.0) * 0.5;
 
-			NSMutableParagraphStyle *leftPS = [[NSMutableParagraphStyle alloc] init];
-			[leftPS setAlignment:NSTextAlignmentLeft];
-			[leftPS setLineBreakMode:NSLineBreakByClipping];
+			const CGFloat topMidY = topBaseline + capH * 0.5;
+			const CGFloat botMidY = botBaseline + capH * 0.5;
 
-			NSFont *numFont = [NSFont monospacedDigitSystemFontOfSize:8.6 weight:NSFontWeightMedium];
-			NSFont *uFont = [NSFont systemFontOfSize:8.0 weight:NSFontWeightMedium];
+			vaneDrawMicroChevron(speedChevX, topMidY, YES, [fg colorWithAlphaComponent:0.60]);
+			vaneDrawMicroChevron(speedChevX, botMidY, NO, [fg colorWithAlphaComponent:0.84]);
 
-			NSColor *upNumColor = [fg colorWithAlphaComponent:0.64];
-			NSColor *upUnitColor = [fg colorWithAlphaComponent:0.48];
-			NSColor *downNumColor = [fg colorWithAlphaComponent:0.95];
-			NSColor *downUnitColor = [fg colorWithAlphaComponent:0.66];
-
-			NSDictionary *upNumAttrs = @{
-				NSFontAttributeName: numFont,
-				NSForegroundColorAttributeName: upNumColor,
-				NSParagraphStyleAttributeName: rightPS,
-			};
-			NSDictionary *upUnitAttrs = @{
-				NSFontAttributeName: uFont,
-				NSForegroundColorAttributeName: upUnitColor,
-				NSParagraphStyleAttributeName: leftPS,
-			};
-			NSDictionary *downNumAttrs = @{
-				NSFontAttributeName: numFont,
-				NSForegroundColorAttributeName: downNumColor,
-				NSParagraphStyleAttributeName: rightPS,
-			};
-			NSDictionary *downUnitAttrs = @{
-				NSFontAttributeName: uFont,
-				NSForegroundColorAttributeName: downUnitColor,
-				NSParagraphStyleAttributeName: leftPS,
-			};
-
-			void (^drawSpeedRow)(NSString *, CGFloat, NSDictionary *, NSDictionary *) = ^(NSString *str, CGFloat y, NSDictionary *nAttrs, NSDictionary *uAttrs) {
-				NSString *numPart = str;
-				NSString *unitPart = @"";
-				if ([str length] >= 2) {
-					unichar last = [str characterAtIndex:[str length] - 1];
-					if (last == 'B' || last == 'K' || last == 'M' || last == 'G') {
-						numPart = [str substringToIndex:[str length] - 1];
-						unitPart = [str substringFromIndex:[str length] - 1];
-					}
-				}
-				// Align both number and unit on the same optical baseline in fixed columns
-				[numPart drawInRect:NSMakeRect(29.0, y, 22.5, 9.6) withAttributes:nAttrs];
-				if ([unitPart length] > 0) {
-					[unitPart drawInRect:NSMakeRect(52.3, y - 0.3, 8.5, 9.6) withAttributes:uAttrs];
+			void (^drawSpeedRow)(NSString *, NSString *, CGFloat, NSDictionary *, NSDictionary *) = ^(NSString *nStr, NSString *uStr, CGFloat baseline, NSDictionary *nAttrs, NSDictionary *uAttrs) {
+				CGFloat nW = ceil([nStr sizeWithAttributes:nAttrs].width);
+				CGFloat nX = speedNumX + (speedNumSlotW - nW);
+				[nStr drawAtPoint:NSMakePoint(nX, baseline + [speedNumFont descender]) withAttributes:nAttrs];
+				if ([uStr length] > 0) {
+					CGFloat uX = speedNumX + speedNumSlotW + speedUnitGap;
+					[uStr drawAtPoint:NSMakePoint(uX, baseline + [speedUnitFont descender]) withAttributes:uAttrs];
 				}
 			};
 
-			// Top row (upload) & bottom row (download) with clean air between rows
-			// and micro-chevrons optically centered on each row's cap-height midline.
-			vaneDrawMicroChevron(25.5, 15.2, YES, [fg colorWithAlphaComponent:0.48]);
-			vaneDrawMicroChevron(25.5, 6.5, NO, [fg colorWithAlphaComponent:0.80]);
-
-			drawSpeedRow(primaryStr, 11.4, upNumAttrs, upUnitAttrs);
-			drawSpeedRow(secondaryStr, 1.8, downNumAttrs, downUnitAttrs);
-
-			[rightPS release];
-			[leftPS release];
+			drawSpeedRow(upNum, upUnit, topBaseline, upNumAttrs, upUnitAttrs);
+			drawSpeedRow(downNum, downUnit, botBaseline, downNumAttrs, downUnitAttrs);
 		} else if (mode == 2) {
 			CGFloat x = 24.0;
 			// Share one exact typographic baseline vertically centered on rttFont's capHeight inside 22pt.

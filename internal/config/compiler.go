@@ -566,6 +566,10 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 	}
 	sort.Strings(sortedRuleSets)
 
+	ruleSetDetour := finalOutbound
+	if allNodesArePlaceholder(cfg.Nodes) {
+		ruleSetDetour = "DIRECT"
+	}
 	ruleSetDefs := make([]map[string]any, 0, len(sortedRuleSets))
 	for _, tag := range sortedRuleSets {
 		var rsURL string
@@ -582,7 +586,7 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 			"type":            "remote",
 			"format":          "binary",
 			"url":             rsURL,
-			"download_detour": finalOutbound,
+			"download_detour": ruleSetDetour,
 		}
 		ruleSetDefs = append(ruleSetDefs, def)
 	}
@@ -1118,4 +1122,35 @@ func compileRule(r model.RuleConfig, addRuleSet func(string)) []map[string]any {
 	default:
 		return nil
 	}
+}
+
+var docPlaceholderCIDRs = []netip.Prefix{
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+}
+
+// allNodesArePlaceholder reports whether every configured node points to an
+// RFC 5737 documentation IP (e.g. DefaultConfig before user imports real nodes).
+func allNodesArePlaceholder(nodes []model.NodeConfig) bool {
+	if len(nodes) == 0 {
+		return true
+	}
+	for _, n := range nodes {
+		addr, err := netip.ParseAddr(strings.TrimSpace(n.Server))
+		if err != nil {
+			return false
+		}
+		isDoc := false
+		for _, pfx := range docPlaceholderCIDRs {
+			if pfx.Contains(addr) {
+				isDoc = true
+				break
+			}
+		}
+		if !isDoc {
+			return false
+		}
+	}
+	return true
 }

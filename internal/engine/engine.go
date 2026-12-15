@@ -698,6 +698,9 @@ func (s *SingBoxEngine) Start(ctx context.Context, cfg model.VaneConfig, compile
 	if err := os.Rename(tmpPath, cfgPath); err != nil {
 		return err
 	}
+	if !cfg.Base.TUN.Enabled {
+		healOrphanTUNDNS(s.workDir, cfg.Base.TUN.Inet4Address)
+	}
 	return s.spawnLocked(ctx, cfg, cfgPath, dhcpDNS, currentBinSHA, candidateCfgSHA)
 }
 
@@ -826,8 +829,8 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 	}
 
 	cleanupDNSOnErr := func() {
-		if preserveDNS {
-			restoreTUNDNS(s.workDir)
+		if preserveDNS || cfg.Base.TUN.Enabled {
+			healOrphanTUNDNS(s.workDir, cfg.Base.TUN.Inet4Address)
 		}
 	}
 
@@ -960,6 +963,21 @@ func (s *SingBoxEngine) finishStartLocked(cfg model.VaneConfig, clashAddr string
 
 	stopCh := make(chan struct{})
 	s.stopCh = stopCh
+	if cfg.Base.TUN.Enabled && s.procDone != nil {
+		// Fail-open crash guard: if sing-box dies unexpectedly while TUN is
+		// active, restore macOS system DNS immediately so the host never
+		// enters a DNS blackhole.
+		done := s.procDone
+		workDir := s.workDir
+		tunCIDR := cfg.Base.TUN.Inet4Address
+		go func() {
+			select {
+			case <-stopCh:
+			case <-done:
+				healOrphanTUNDNS(workDir, tunCIDR)
+			}
+		}()
+	}
 	go s.trafficStreamLoop(stopCh, clashAddr)
 	go s.connectionsPollLoop(stopCh, clashAddr)
 	go func(stop <-chan struct{}) {

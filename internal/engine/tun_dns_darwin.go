@@ -218,6 +218,28 @@ func restoreTUNDNS(workDir string) {
 	flushMacOSDNSCache()
 }
 
+// healOrphanTUNDNS guarantees macOS is never left in a DNS blackhole pointing
+// at a dead TUN peer IP (e.g. 198.19.0.2) after a crash, SIGKILL, directory
+// migration, or failed TUN startup.
+func healOrphanTUNDNS(workDir, tunCIDR string) {
+	if os.Geteuid() != 0 {
+		return
+	}
+	restoreTUNDNS(workDir)
+	peerIP := tunPeerIPFromCIDR(tunCIDR)
+	healed := false
+	for _, svc := range listActiveMacOSNetworkServices() {
+		cur := getServiceDNSServers(svc)
+		if len(cur) == 1 && cur[0] == peerIP {
+			setServiceDNSServers(svc, nil)
+			healed = true
+		}
+	}
+	if healed {
+		flushMacOSDNSCache()
+	}
+}
+
 // injectDHCPDNSIntoSingBoxJSON adds a direct `dns-dhcp` server pointing to the
 // captured corporate/LAN DHCP DNS and routes single-label hostnames & DHCP
 // search domains directly to it so corporate intranet resolution is unaffected.

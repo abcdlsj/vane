@@ -115,7 +115,7 @@ Launch Vane in an ephemeral `--demo` sandbox with clean synthetic data (zero per
 ```bash
 # Safe coexistence mode (shifts ports to 17890 / 19090 and keeps TUN & System Proxy off)
 ./bin/vane config import-clash /path/to/clash/config.yaml \
-  --out "$HOME/Library/Application Support/Vane/config.yaml"
+  --out "$HOME/.config/vane/config.yaml"
 ```
 
 ### Run with `sing-box`

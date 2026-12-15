@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abcdlsj/vane/internal/config"
 	"github.com/abcdlsj/vane/internal/daemon"
 	"github.com/abcdlsj/vane/internal/engine"
 	"github.com/abcdlsj/vane/internal/ipc"
@@ -261,11 +262,7 @@ func resolveDataDirForService(explicit string) (string, error) {
 	if explicit != "" {
 		return filepath.Abs(explicit)
 	}
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "Vane"), nil
+	return config.DefaultDataDir()
 }
 
 func shellQuote(s string) string {

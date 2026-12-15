@@ -27,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/abcdlsj/vane/internal/config"
 )
 
 const (
@@ -246,13 +248,13 @@ func New(cfg Config) *Manager {
 	}
 	dataDir := cfg.DataDir
 	if dataDir == "" {
-		if base, err := os.UserConfigDir(); err == nil {
-			dataDir = filepath.Join(base, "vane")
+		if dir, err := config.DefaultDataDir(); err == nil {
+			dataDir = dir
 		} else {
 			dataDir = cacheDir
 		}
 	}
-	handoffPath := filepath.Join(dataDir, "update-handoff.json")
+	handoffPath := filepath.Join(config.StateDir(dataDir), "update-handoff.json")
 
 	rawVer := strings.TrimSpace(cfg.CurrentVersion)
 	if override := readTestEnv("VANE_UPDATE_TEST_VERSION"); override != "" {

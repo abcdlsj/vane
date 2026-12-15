@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/abcdlsj/vane/internal/model"
 	"gopkg.in/yaml.v3"
@@ -237,10 +236,7 @@ func LoadOrInit(path string) (model.VaneConfig, string, error) {
 	if err != nil {
 		return cfg, "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return cfg, "", err
-	}
-	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+	if err := WriteFileAtomicMatchingDirOwner(path, []byte(raw), 0o600); err != nil {
 		return cfg, "", err
 	}
 	return cfg, raw, nil

@@ -45,6 +45,8 @@ type Daemon struct {
 	opts             Options
 	ephemeralDir     string
 	configPath       string
+	appStatePath     string
+	appState         config.AppState
 	store            *store.Store
 	eng              engine.Engine
 	cfg              model.VaneConfig
@@ -66,6 +68,7 @@ type Daemon struct {
 
 func New(opts Options) (*Daemon, error) {
 	var ephemeralDir string
+	useDefaultDir := false
 	if opts.Demo {
 		dir, err := os.MkdirTemp("", "vane-demo-*")
 		if err != nil {
@@ -74,22 +77,36 @@ func New(opts Options) (*Daemon, error) {
 		opts.DataDir = dir
 		ephemeralDir = dir
 	} else if opts.DataDir == "" {
-		dir, err := os.UserConfigDir()
+		dir, err := config.DefaultDataDir()
 		if err != nil {
 			return nil, err
 		}
-		opts.DataDir = filepath.Join(dir, "Vane")
+		opts.DataDir = dir
+		useDefaultDir = true
 	}
 	if err := os.MkdirAll(opts.DataDir, 0o755); err != nil {
 		return nil, err
 	}
+	if useDefaultDir {
+		if legacyDir, err := config.LegacyDataDir(); err == nil {
+			config.MigrateLegacyDataDir(legacyDir, opts.DataDir)
+		}
+	}
+	stateDir := config.StateDir(opts.DataDir)
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		return nil, err
+	}
+	if !opts.Demo {
+		config.MigrateRootDBToState(opts.DataDir)
+	}
 
-	st, err := store.Open(filepath.Join(opts.DataDir, "vane.db"))
+	st, err := store.Open(filepath.Join(stateDir, "vane.db"))
 	if err != nil {
 		return nil, err
 	}
 
 	cfgPath := filepath.Join(opts.DataDir, "config.yaml")
+	appStatePath := config.AppStatePath(opts.DataDir)
 	var (
 		cfg     model.VaneConfig
 		rawYAML string
@@ -101,7 +118,7 @@ func New(opts Options) (*Daemon, error) {
 			_ = st.Close()
 			return nil, err
 		}
-		_ = os.WriteFile(cfgPath, []byte(rawYAML), 0o600)
+		_ = config.WriteFileAtomicMatchingDirOwner(cfgPath, []byte(rawYAML), 0o600)
 	} else {
 		cfg, rawYAML, err = config.LoadOrInit(cfgPath)
 		if err != nil {
@@ -110,11 +127,25 @@ func New(opts Options) (*Daemon, error) {
 		}
 	}
 
+	appState, appStateExists, err := config.LoadAppState(appStatePath)
+	if err != nil {
+		appState = config.DefaultAppState()
+	}
+	if !appStateExists {
+		// One-time seed from legacy SQLite prefs table so existing users keep
+		// their theme, language, and menu bar mode without losing anything.
+		legacyPrefs := st.GetPreferences()
+		appState.Theme = legacyPrefs.Theme
+		appState.Language = legacyPrefs.Language
+		appState.MenuBar = legacyPrefs.MenuBar
+		_ = config.SaveAppState(appStatePath, appState)
+	}
+
 	eng := opts.Engine
 	if eng == nil {
 		if !opts.Demo && !opts.Isolated {
 			if bin := engine.FindSingBoxBinary(opts.SingBoxBin); bin != "" {
-				eng = engine.NewSingBoxEngine(bin, filepath.Join(opts.DataDir, "runtime"))
+				eng = engine.NewSingBoxEngine(bin, filepath.Join(stateDir, "runtime"))
 			}
 		}
 		if eng == nil {
@@ -126,6 +157,8 @@ func New(opts Options) (*Daemon, error) {
 		opts:         opts,
 		ephemeralDir: ephemeralDir,
 		configPath:   cfgPath,
+		appStatePath: appStatePath,
+		appState:     appState,
 		store:        st,
 		eng:          eng,
 		cfg:          cfg,
@@ -145,6 +178,9 @@ func New(opts Options) (*Daemon, error) {
 	}
 	matched := netwatch.MatchScene(cfg.Scenes, ifaces, tunnels)
 	d.activeScene = matched.ID
+	if matched.Match.Default && appState.ActiveScene != "" && hasScene(cfg.Scenes, appState.ActiveScene) {
+		d.activeScene = appState.ActiveScene
+	}
 
 	val := config.Compile(cfg, d.activeScene, "")
 	if !val.Valid {
@@ -177,6 +213,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		cancel()
 		return err
 	}
+	d.restorePersistedExits(runCtx, cfg)
 
 	if cfg.Base.AutoHeal.WatchInterfaces {
 		debounce := time.Duration(max(1000, cfg.Base.AutoHeal.DebounceMs)) * time.Millisecond
@@ -354,6 +391,16 @@ func (d *Daemon) SwitchGroup(ctx context.Context, groupTag, outboundTag string) 
 	if err := d.eng.SwitchGroup(ctx, groupTag, outboundTag); err != nil {
 		return err
 	}
+	d.mu.Lock()
+	if d.appState.SelectedExits == nil {
+		d.appState.SelectedExits = map[string]string{}
+	}
+	d.appState.SelectedExits[groupTag] = outboundTag
+	st := d.appState
+	path := d.appStatePath
+	d.mu.Unlock()
+	_ = config.SaveAppState(path, st)
+
 	_ = d.store.AddEvent("info", "switch", fmt.Sprintf("Switched %s -> %s (0ms seamless)", groupTag, outboundTag), "")
 	d.notify("switch")
 	return nil
@@ -552,14 +599,28 @@ func (d *Daemon) ApplyConfig(ctx context.Context, req model.ApplyRequest) model.
 		}
 	}
 
-	// Apply scene preferred exits seamlessly if scene changed
+	// Apply scene preferred exits seamlessly if scene changed; otherwise restore
+	// user's persisted per-group exit selections so reloads (e.g. TUN toggle) never reset them.
 	if sceneID != prevScene {
+		d.appState.ActiveScene = sceneID
 		for _, s := range parsed.Scenes {
 			if s.ID == sceneID {
 				for grp, exit := range s.PreferredExit {
-					_ = d.eng.SwitchGroup(ctx, grp, exit)
+					if err := d.eng.SwitchGroup(ctx, grp, exit); err == nil {
+						if d.appState.SelectedExits == nil {
+							d.appState.SelectedExits = map[string]string{}
+						}
+						d.appState.SelectedExits[grp] = exit
+					}
 				}
 				break
+			}
+		}
+		_ = config.SaveAppState(d.appStatePath, d.appState)
+	} else {
+		for grp, exit := range d.appState.SelectedExits {
+			if groupContainsOutbound(parsed.Groups, grp, exit) {
+				_ = d.eng.SwitchGroup(ctx, grp, exit)
 			}
 		}
 	}
@@ -569,7 +630,7 @@ func (d *Daemon) ApplyConfig(ctx context.Context, req model.ApplyRequest) model.
 	d.rawYAML = req.YAML
 	d.compiledJSON = val.CompiledJSON
 	d.activeScene = sceneID
-	_ = os.WriteFile(d.configPath, []byte(req.YAML), 0o600)
+	_ = config.WriteFileAtomicMatchingDirOwner(d.configPath, []byte(req.YAML), 0o600)
 
 	comment := req.Comment
 	if comment == "" {
@@ -663,15 +724,70 @@ func (d *Daemon) ListEvents(limit int, kind string) ([]model.EventRecord, error)
 }
 
 func (d *Daemon) GetPreferences() model.UIPreferences {
-	return d.store.GetPreferences()
+	d.mu.RLock()
+	st := d.appState
+	d.mu.RUnlock()
+	return st.Preferences()
 }
 
 func (d *Daemon) SavePreferences(p model.UIPreferences) error {
-	if err := d.store.SavePreferences(p); err != nil {
+	d.mu.Lock()
+	if p.Theme != "" {
+		d.appState.Theme = p.Theme
+	}
+	if p.Language != "" {
+		d.appState.Language = p.Language
+	}
+	if p.MenuBar != "" {
+		d.appState.MenuBar = p.MenuBar
+	}
+	st := d.appState
+	path := d.appStatePath
+	d.mu.Unlock()
+
+	if err := config.SaveAppState(path, st); err != nil {
 		return err
 	}
+	_ = d.store.SavePreferences(st.Preferences())
 	d.notify("prefs")
 	return nil
+}
+
+func (d *Daemon) restorePersistedExits(ctx context.Context, cfg model.VaneConfig) {
+	d.mu.RLock()
+	exits := make(map[string]string, len(d.appState.SelectedExits))
+	for k, v := range d.appState.SelectedExits {
+		exits[k] = v
+	}
+	d.mu.RUnlock()
+	for grp, exit := range exits {
+		if groupContainsOutbound(cfg.Groups, grp, exit) {
+			_ = d.eng.SwitchGroup(ctx, grp, exit)
+		}
+	}
+}
+
+func hasScene(scenes []model.SceneConfig, id string) bool {
+	for _, s := range scenes {
+		if s.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func groupContainsOutbound(groups []model.GroupConfig, groupTag, outboundTag string) bool {
+	for _, g := range groups {
+		if g.Tag == groupTag {
+			for _, m := range g.Outbounds {
+				if m == outboundTag {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
 }
 
 func (d *Daemon) runProbes(ctx context.Context, cfg model.VaneConfig) []model.InvariantCheck {

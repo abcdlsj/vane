@@ -14,7 +14,7 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REAL_USER="${SUDO_USER:-$(stat -f '%Su' /dev/console)}"
 REAL_HOME="$(dscl . -read "/Users/${REAL_USER}" NFSHomeDirectory | awk '{print $2}')"
-DATA_DIR="${REAL_HOME}/Library/Application Support/Vane"
+DATA_DIR="${REAL_HOME}/.config/vane"
 
 VANED_SRC="${ROOT}/bin/vaned"
 if [[ ! -x "${VANED_SRC}" ]]; then

@@ -813,7 +813,7 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 	// unnecessary restore -> re-apply DNS flap.
 	preserveDNS := runtime.GOOS == "darwin" && cfg.Base.TUN.Enabled && s.cfg.Base.TUN.Enabled
 	s.stopLocked(preserveDNS)
-	reapOrphanSingBox(cfgPath)
+	reapOrphanSingBox(s.binPath, cfgPath)
 
 	// On macOS, if the configured TUN interface_name (e.g. utun1500) is still
 	// held by another VPN/proxy or lingering kernel socket after stopping our

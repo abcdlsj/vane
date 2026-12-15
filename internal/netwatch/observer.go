@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -185,6 +186,88 @@ func Watch(ctx context.Context, debounce time.Duration, onChange func(prev, curr
 		case <-ticker.C:
 			curr := fingerprint()
 			if curr != "" && curr != last {
+				prev := last
+				last = curr
+				onChange(prev, curr)
+			}
+		}
+	}
+}
+
+// ObserveTUNPeers returns the sorted list of UP tunnel interface names whose
+// IPv4 address falls inside tunCIDR (e.g. "198.19.0.1/30"). Returning >1
+// interface indicates another VPN/proxy (such as Clash TUN) shares the same
+// TUN subnet and may contend for host routes and FakeIP DNS.
+func ObserveTUNPeers(tunCIDR string) []string {
+	target := parseTUNSubnet(tunCIDR)
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var matches []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		if classifyInterface(iface.Name) != "tunnel" {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			addr, ok := netip.AddrFromSlice(ipNet.IP)
+			if !ok {
+				continue
+			}
+			addr = addr.Unmap()
+			if addr.Is4() && target.Contains(addr) {
+				matches = append(matches, iface.Name)
+				break
+			}
+		}
+	}
+	sort.Strings(matches)
+	return matches
+}
+
+func parseTUNSubnet(tunCIDR string) netip.Prefix {
+	if pfx, err := netip.ParsePrefix(strings.TrimSpace(tunCIDR)); err == nil && pfx.Addr().Is4() {
+		return pfx.Masked()
+	}
+	return netip.MustParsePrefix("198.19.0.0/30")
+}
+
+// WatchTUNPeers polls ObserveTUNPeers on interval and invokes onChange whenever
+// the set of tunnel interfaces sharing the configured TUN subnet changes
+// (for example, when a competing Clash TUN interface appears or exits).
+func WatchTUNPeers(ctx context.Context, interval time.Duration, tunCIDR func() string, onChange func(prev, curr []string)) {
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	read := func() []string {
+		cidr := ""
+		if tunCIDR != nil {
+			cidr = tunCIDR()
+		}
+		return ObserveTUNPeers(cidr)
+	}
+	last := read()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			curr := read()
+			if !slices.Equal(curr, last) {
 				prev := last
 				last = curr
 				onChange(prev, curr)

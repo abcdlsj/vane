@@ -426,6 +426,7 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 		default:
 			if cfg.Base.TUN.Enabled {
 				if dr := compileDomainDNSRule(r, "dns-fakeip", []string{"A", "AAAA"}, addRuleSet); dr != nil {
+					dr["rewrite_ttl"] = 1
 					dnsRules = append(dnsRules, dr)
 				}
 			}
@@ -437,8 +438,9 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 
 	if cfg.Base.TUN.Enabled {
 		dnsRules = append(dnsRules, map[string]any{
-			"query_type": []string{"A", "AAAA"},
-			"server":     "dns-fakeip",
+			"query_type":  []string{"A", "AAAA"},
+			"server":      "dns-fakeip",
+			"rewrite_ttl": 1,
 		})
 	}
 

@@ -64,6 +64,7 @@ type Daemon struct {
 	singBoxPath      string
 	singBoxSHA256    string
 	signingAuthority string
+	lastTUNReclaim   time.Time
 }
 
 func New(opts Options) (*Daemon, error) {
@@ -219,6 +220,15 @@ func (d *Daemon) Start(ctx context.Context) error {
 			_ = d.store.AddEvent("info", "interface", fmt.Sprintf("Primary interface changed: %s -> %s", prev, curr), "")
 			d.notify("interface")
 		})
+		if !d.opts.Demo && d.eng.Mode() == model.ModeSingBox {
+			go netwatch.WatchTUNPeers(runCtx, debounce, func() string {
+				d.mu.RLock()
+				defer d.mu.RUnlock()
+				return d.cfg.Base.TUN.Inet4Address
+			}, func(prev, curr []string) {
+				d.handleTUNPeersChanged(runCtx, prev, curr)
+			})
+		}
 	}
 
 	if d.opts.Endpoint != "" {
@@ -265,6 +275,63 @@ func (d *Daemon) notify(kind string) {
 	if d.opts.OnChange != nil {
 		d.opts.OnChange(kind)
 	}
+}
+
+func (d *Daemon) handleTUNPeersChanged(ctx context.Context, prev, curr []string) {
+	d.mu.RLock()
+	cfg := d.cfg
+	compiled := d.compiledJSON
+	lastReclaim := d.lastTUNReclaim
+	d.mu.RUnlock()
+
+	if !cfg.Base.TUN.Enabled {
+		return
+	}
+
+	// Peer TUN appeared alongside ours (e.g. Clash TUN enabled): surface a
+	// warning without restarting sing-box so the two engines never fight in a loop.
+	if len(curr) > 1 && len(prev) <= 1 {
+		_ = d.store.AddEvent("warn", "tun-conflict",
+			fmt.Sprintf("Conflicting TUN interfaces detected on %s: %s", cfg.Base.TUN.Inet4Address, strings.Join(curr, ", ")),
+			"Disable the competing TUN client so Vane can own routes cleanly")
+		d.notify("interface")
+		return
+	}
+
+	// Conflicting peer TUN exited (e.g. user turned off Clash TUN) or our TUN
+	// disappeared unexpectedly: reload sing-box to reclaim interface_name,
+	// reinstall host routes, re-assert TUN DNS, and flush mDNSResponder cache.
+	shouldReclaim := (len(prev) > 1 && len(curr) <= 1) || (len(prev) > 0 && len(curr) == 0)
+	if !shouldReclaim {
+		return
+	}
+
+	minInterval := time.Duration(max(5, cfg.Base.AutoHeal.MinReloadSec)) * time.Second
+	if !lastReclaim.IsZero() && time.Since(lastReclaim) < minInterval {
+		return
+	}
+
+	d.mu.Lock()
+	if !d.cfg.Base.TUN.Enabled {
+		d.mu.Unlock()
+		return
+	}
+	d.lastTUNReclaim = time.Now()
+	cfg = d.cfg
+	compiled = d.compiledJSON
+	d.mu.Unlock()
+
+	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if _, err := d.eng.Reload(rctx, cfg, compiled); err != nil {
+		_ = d.store.AddEvent("error", "tun-reclaim",
+			fmt.Sprintf("Failed to reclaim TUN after peer exit (%s -> %s): %v", strings.Join(prev, ","), strings.Join(curr, ","), err), "")
+		return
+	}
+	d.restorePersistedExits(rctx, cfg)
+	_ = d.store.AddEvent("info", "tun-reclaim",
+		fmt.Sprintf("Peer TUN exited (%s -> %s); reclaimed TUN routes and flushed DNS cache", strings.Join(prev, ","), strings.Join(curr, ",")), "")
+	d.notify("interface")
 }
 
 // ───────── Core Operations (Shared by IPC, CLI, and Wails Service) ─────────
@@ -334,6 +401,17 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 	up, down, conns, memMB, series := d.eng.TrafficStats()
 
 	var alerts []model.AlertItem
+	if !d.opts.Demo && cfg.Base.TUN.Enabled {
+		if peers := netwatch.ObserveTUNPeers(cfg.Base.TUN.Inet4Address); len(peers) > 1 {
+			alerts = append(alerts, model.AlertItem{
+				ID:       "tun-conflict",
+				Severity: model.HealthWarn,
+				Title:    fmt.Sprintf("Multiple TUN interfaces on %s (%s)", cfg.Base.TUN.Inet4Address, strings.Join(peers, ", ")),
+				Detail:   "Another proxy or VPN (such as Clash TUN) shares the same TUN subnet and may contend for routes or FakeIP DNS.",
+				Hint:     "Disable the other TUN client; Vane will automatically reclaim routes and flush DNS cache.",
+			})
+		}
+	}
 	for _, t := range tunnels {
 		if !t.Isolated {
 			alerts = append(alerts, model.AlertItem{

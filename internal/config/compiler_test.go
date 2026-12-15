@@ -341,4 +341,25 @@ func TestDNSRulesMirrorProxyPriorityBeforeGeositeCN(t *testing.T) {
 	if !strings.Contains(res.CompiledJSON, `"store_fakeip": true`) {
 		t.Fatalf("expected store_fakeip enabled in cache_file when TUN is enabled")
 	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(res.CompiledJSON), &doc); err != nil {
+		t.Fatalf("unmarshal compiled json: %v", err)
+	}
+	dnsObj, _ := doc["dns"].(map[string]any)
+	rules, _ := dnsObj["rules"].([]any)
+	fakeIPRuleCount := 0
+	for _, item := range rules {
+		r, ok := item.(map[string]any)
+		if !ok || r["server"] != "dns-fakeip" {
+			continue
+		}
+		fakeIPRuleCount++
+		ttl, _ := r["rewrite_ttl"].(float64)
+		if int(ttl) != 1 {
+			t.Fatalf("expected rewrite_ttl=1 on dns-fakeip rule, got %#v", r)
+		}
+	}
+	if fakeIPRuleCount == 0 {
+		t.Fatalf("expected at least one dns-fakeip rule when TUN is enabled")
+	}
 }

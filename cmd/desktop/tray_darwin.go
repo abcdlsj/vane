@@ -423,12 +423,15 @@ static NSStatusBarButton *vaneFindStatusBarButton(NSView *view) {
 }
 
 // Wails v3's systemTraySetIcon forces [image setSize:NSMakeSize(thickness, thickness)] (square 22x22pt),
-// squishing wide speed/latency menu bar canvases horizontally. Restore the true aspect-preserving point
-// size right after Wails's main-queue dispatch so NSStatusBarButton expands cleanly to the rendered width.
-static void vaneFixTrayButtonImageAspect(void) {
+// squishing wide speed/latency menu bar canvases horizontally, AND Wails v3's macosSystemTray.setIcon
+// never clears s.isTemplateIcon after an earlier SetTemplateIcon call — leaving colored TUN/Proxy
+// icons stuck as monochrome templates. Restore both the true aspect-preserving point size and the
+// requested template flag right after Wails's main-queue dispatch.
+static void vaneFixTrayButtonImageAspect(int isTemplate) {
 	dispatch_async(dispatch_get_main_queue(), ^{
 		CGFloat thickness = [[NSStatusBar systemStatusBar] thickness];
 		if (thickness <= 0) thickness = 22.0;
+		BOOL wantTemplate = (isTemplate != 0);
 		for (NSWindow *win in [NSApp windows]) {
 			NSStatusBarButton *btn = vaneFindStatusBarButton([win contentView]);
 			if (!btn) continue;
@@ -438,9 +441,10 @@ static void vaneFixTrayButtonImageAspect(void) {
 			if (!rep || rep.pixelsWide <= 0 || rep.pixelsHigh <= 0) continue;
 			CGFloat ptW = round(thickness * ((CGFloat)rep.pixelsWide / (CGFloat)rep.pixelsHigh) * 2.0) * 0.5;
 			NSSize target = NSMakeSize(ptW, thickness);
-			if (!NSEqualSizes(img.size, target)) {
+			if (!NSEqualSizes(img.size, target) || [img isTemplate] != wantTemplate) {
 				NSImage *resized = [img copy];
 				[resized setSize:target];
+				[resized setTemplate:wantTemplate];
 				for (NSImageRep *r in [resized representations]) {
 					[r setSize:target];
 				}
@@ -501,6 +505,10 @@ func renderMenuBarIconPNGWithAppearance(baseIconPNG []byte, sysProxyOn, tunOn bo
 	return C.GoBytes(unsafe.Pointer(buf), outLen), isTpl != 0
 }
 
-func fixMenuBarIconAspect() {
-	C.vaneFixTrayButtonImageAspect()
+func fixMenuBarIconAspect(isTemplate bool) {
+	v := C.int(0)
+	if isTemplate {
+		v = 1
+	}
+	C.vaneFixTrayButtonImageAspect(v)
 }

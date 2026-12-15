@@ -138,7 +138,7 @@ func main() {
 				} else {
 					tr.SetIcon(img)
 				}
-				fixMenuBarIconAspect()
+				fixMenuBarIconAspect(isTemplate)
 				tr.SetLabel("")
 			}
 			switch mode {

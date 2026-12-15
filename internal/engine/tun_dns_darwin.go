@@ -169,9 +169,19 @@ func captureTUNDNS(workDir, tunCIDR string) *capturedDHCPDNS {
 	return state
 }
 
+// flushMacOSDNSCache clears mDNSResponder's cached FakeIP mappings so clients
+// never hit stale 198.19.x.x entries after sing-box restarts or TUN transitions.
+func flushMacOSDNSCache() {
+	if os.Geteuid() != 0 {
+		return
+	}
+	_ = exec.Command("/usr/bin/dscacheutil", "-flushcache").Run()
+	_ = exec.Command("/usr/bin/killall", "-HUP", "mDNSResponder").Run()
+}
+
 // applyTUNDNS switches captured macOS network services to the TUN peer IP once
-// sing-box is confirmed up and listening on TUN. Services already pointing to
-// TUNPeerIP are left untouched to avoid redundant DNS cache flushes on reload.
+// sing-box is confirmed up and listening on TUN, then flushes macOS DNS cache
+// so mDNSResponder drops any stale FakeIP mappings from a prior sing-box instance.
 func applyTUNDNS(state *capturedDHCPDNS) {
 	if os.Geteuid() != 0 || state == nil || state.TUNPeerIP == "" {
 		return
@@ -183,10 +193,12 @@ func applyTUNDNS(state *capturedDHCPDNS) {
 		}
 		setServiceDNSServers(svc, []string{state.TUNPeerIP})
 	}
+	flushMacOSDNSCache()
 }
 
 // restoreTUNDNS restores macOS network services to their original DNS settings
-// captured in orig-dns.json and removes the state file.
+// captured in orig-dns.json, removes the state file, and flushes macOS DNS cache
+// so stale FakeIP records do not linger after TUN stops.
 func restoreTUNDNS(workDir string) {
 	if os.Geteuid() != 0 {
 		return
@@ -203,6 +215,7 @@ func restoreTUNDNS(workDir string) {
 		}
 	}
 	_ = os.Remove(statePath)
+	flushMacOSDNSCache()
 }
 
 // injectDHCPDNSIntoSingBoxJSON adds a direct `dns-dhcp` server pointing to the

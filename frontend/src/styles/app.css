@@ -160,6 +160,19 @@ html, body, #root {
   animation: vaneFlow 2.2s linear infinite;
 }
 
+.topo-card {
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.topo-card-rect {
+  transition: stroke 140ms ease, stroke-width 140ms ease;
+}
+
+.topo-rail {
+  transition: stroke 140ms ease, stroke-opacity 140ms ease, stroke-width 140ms ease;
+}
+
 /* Native macOS-inspired spring micro-animations */
 @keyframes vaneModalIn {
   from {

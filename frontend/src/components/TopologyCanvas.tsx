@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api, formatBytes, formatBytesPerSec } from '../api'
 import { type Lang, t } from '../i18n'
 import type { GroupStatus, LaneStatus, NodeStatus, TopologySnapshot } from '../types'
@@ -118,7 +118,42 @@ export const TopologyCanvas: React.FC<Props> = ({
     return firstTag ? { kind: 'group', id: firstTag } : null
   })
   const [hovered, setHovered] = useState<HoverTarget>(null)
+  const hoverClearTimerRef = useRef<number | null>(null)
   const [switchingKey, setSwitchingKey] = useState<string | null>(null)
+
+  const enterHover = (target: HoverTarget) => {
+    if (hoverClearTimerRef.current !== null) {
+      window.clearTimeout(hoverClearTimerRef.current)
+      hoverClearTimerRef.current = null
+    }
+    setHovered(target)
+  }
+
+  const scheduleClearHover = () => {
+    if (hoverClearTimerRef.current !== null) {
+      window.clearTimeout(hoverClearTimerRef.current)
+    }
+    hoverClearTimerRef.current = window.setTimeout(() => {
+      hoverClearTimerRef.current = null
+      setHovered(null)
+    }, 90)
+  }
+
+  const clearHoverNow = () => {
+    if (hoverClearTimerRef.current !== null) {
+      window.clearTimeout(hoverClearTimerRef.current)
+      hoverClearTimerRef.current = null
+    }
+    setHovered(null)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (hoverClearTimerRef.current !== null) {
+        window.clearTimeout(hoverClearTimerRef.current)
+      }
+    }
+  }, [])
 
   // Phase 3: Lightweight edit modal + inline lane deletion state
   const [editModalOpen, setEditModalOpen] = useState(false)
@@ -355,7 +390,7 @@ export const TopologyCanvas: React.FC<Props> = ({
 
   const isHoverFiltering = hovered !== null && hovered.kind !== 'core'
   const isPathFiltered = activeFocus !== null && activeFocus.kind !== 'core'
-  const dimCardOpacity = isHoverFiltering ? 0.42 : 0.78
+  const dimCardOpacity = isHoverFiltering ? 0.46 : 0.78
   const topCardY = Math.min(
     laneLayouts[0]?.y ?? padTop,
     groupLayouts[0]?.y ?? padTop,
@@ -484,6 +519,7 @@ export const TopologyCanvas: React.FC<Props> = ({
         <svg
           viewBox={`0 0 856 ${totalH}`}
           className="w-full h-full max-w-[920px] max-h-[620px] block select-none overflow-visible"
+          onMouseLeave={clearHoverNow}
         >
           <defs>
             <filter id="vane-card-shadow" x="-15%" y="-15%" width="130%" height="145%">
@@ -535,6 +571,7 @@ export const TopologyCanvas: React.FC<Props> = ({
                 strokeOpacity={hi ? (isPathFiltered ? 0.85 : isTailscale ? 0.55 : 0.35) : 0.14}
                 strokeWidth={hi && isPathFiltered ? 1.65 : isTailscale ? 1.35 : 1.2}
                 strokeDasharray={item.targetGroupId === 'DIRECT' ? '3 3' : undefined}
+                className="topo-rail"
               />
             )
           })}
@@ -558,6 +595,7 @@ export const TopologyCanvas: React.FC<Props> = ({
                   strokeOpacity={hi ? (isPathFiltered ? 0.92 : isTailscale ? 0.65 : 0.42) : 0.14}
                   strokeWidth={hi && isPathFiltered ? 1.7 : isTailscale ? 1.4 : 1.25}
                   strokeDasharray={isDirect ? '3 3' : undefined}
+                  className="topo-rail"
                 />
                 {hi && (isPathFiltered || isTailscale) && !isDirect && (
                   <path
@@ -588,6 +626,7 @@ export const TopologyCanvas: React.FC<Props> = ({
                   strokeOpacity={hi ? (isPathFiltered ? 0.95 : isTailscale ? 0.7 : 0.5) : 0.16}
                   strokeWidth={hi && isPathFiltered ? 1.75 : isTailscale ? 1.5 : 1.3}
                   strokeDasharray={isDirect ? '4 4' : undefined}
+                  className="topo-rail"
                 />
                 {!isDirect && !row.isError && hi && (isPathFiltered || isTailscale || snapshot.active_conns > 0) && (
                   <path
@@ -610,8 +649,8 @@ export const TopologyCanvas: React.FC<Props> = ({
               e.stopPropagation()
               setInspect(inspect?.kind === 'core' ? null : { kind: 'core' })
             }}
-            onMouseEnter={() => setHovered({ kind: 'core' })}
-            onMouseLeave={() => setHovered(null)}
+            onMouseEnter={() => enterHover({ kind: 'core' })}
+            onMouseLeave={scheduleClearHover}
           >
             <g filter={inspect?.kind === 'core' ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
               <rect
@@ -677,21 +716,24 @@ export const TopologyCanvas: React.FC<Props> = ({
           {laneLayouts.map(({ item, y, h, midY }) => {
             const isSel = inspect?.kind === 'lane' && inspect.id === item.id
             const hi = isLaneHighlighted(item.id, item.targetGroupId)
+            const isPrimaryFocus = hi && (isHoverFiltering || isSel)
+            const showSelAccent = isSel && (!isHoverFiltering || hi)
             return (
               <g
                 key={item.id}
-                style={{ cursor: 'pointer', opacity: hi ? 1 : dimCardOpacity }}
+                className="topo-card"
+                style={{ opacity: hi ? 1 : dimCardOpacity }}
                 onMouseEnter={() =>
-                  setHovered({ kind: 'lane', id: item.id, groupId: item.targetGroupId })
+                  enterHover({ kind: 'lane', id: item.id, groupId: item.targetGroupId })
                 }
-                onMouseLeave={() => setHovered(null)}
+                onMouseLeave={scheduleClearHover}
                 onClick={(e) => {
                   e.stopPropagation()
                   setDrawerError(null)
                   setInspect(isSel ? null : { kind: 'lane', id: item.id })
                 }}
               >
-                <g filter={isSel ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
+                <g filter={isPrimaryFocus ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
                   <rect
                     x="218"
                     y={y}
@@ -699,8 +741,15 @@ export const TopologyCanvas: React.FC<Props> = ({
                     height={h}
                     rx="10"
                     fill="var(--bg-surface)"
-                    stroke={isSel ? 'var(--fg)' : hi && isPathFiltered ? 'var(--fg-3)' : 'var(--line-strong)'}
-                    strokeWidth={isSel ? 1.45 : 1}
+                    stroke={
+                      showSelAccent
+                        ? 'var(--fg)'
+                        : hi && isHoverFiltering
+                          ? 'var(--fg-2)'
+                          : 'var(--line-strong)'
+                    }
+                    strokeWidth={showSelAccent ? 1.45 : hi && isHoverFiltering ? 1.25 : 1}
+                    className="topo-card-rect"
                   />
                 </g>
                 {/* Left & Right Ports */}
@@ -708,16 +757,16 @@ export const TopologyCanvas: React.FC<Props> = ({
                   cx="218"
                   cy={midY}
                   r="2.8"
-                  fill={isSel ? 'var(--fg)' : 'var(--bg-surface)'}
-                  stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  fill={showSelAccent ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={showSelAccent ? 'var(--fg)' : hi && isHoverFiltering ? 'var(--fg-2)' : 'var(--fg-3)'}
                   strokeWidth="1.2"
                 />
                 <circle
                   cx="368"
                   cy={midY}
                   r="2.8"
-                  fill={isSel ? 'var(--fg)' : 'var(--bg-surface)'}
-                  stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  fill={showSelAccent ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={showSelAccent ? 'var(--fg)' : hi && isHoverFiltering ? 'var(--fg-2)' : 'var(--fg-3)'}
                   strokeWidth="1.2"
                 />
                 {/* Lane Title + Rule Count */}
@@ -756,6 +805,8 @@ export const TopologyCanvas: React.FC<Props> = ({
             const hi = isGroupHighlighted(row.id)
             const isDirect = row.kind === 'direct'
             const isTailscale = row.kind === 'tailscale'
+            const showSelAccent = isSel && (!isHoverFiltering || hi)
+            const isPrimaryFocus = hi && (isHoverFiltering || isSel)
             const flowLabel =
               row.flowCount > 0
                 ? `${row.flowCount} ${t(lang, 'conns')}`
@@ -770,16 +821,17 @@ export const TopologyCanvas: React.FC<Props> = ({
             return (
               <g
                 key={`grp-${row.id}`}
-                style={{ cursor: 'pointer', opacity: hi ? 1 : dimCardOpacity }}
-                onMouseEnter={() => setHovered({ kind: 'group', id: row.id })}
-                onMouseLeave={() => setHovered(null)}
+                className="topo-card"
+                style={{ opacity: hi ? 1 : dimCardOpacity }}
+                onMouseEnter={() => enterHover({ kind: 'group', id: row.id })}
+                onMouseLeave={scheduleClearHover}
                 onClick={(e) => {
                   e.stopPropagation()
                   setDrawerError(null)
                   setInspect(isSel ? null : { kind: 'group', id: row.id })
                 }}
               >
-                <g filter={isSel ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
+                <g filter={isPrimaryFocus ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
                   <rect
                     x="418"
                     y={y}
@@ -789,16 +841,17 @@ export const TopologyCanvas: React.FC<Props> = ({
                     fill="var(--bg-surface)"
                     stroke={
                       isTailscale
-                        ? isSel
+                        ? showSelAccent || (hi && isHoverFiltering)
                           ? 'var(--ts)'
                           : 'var(--ts-border)'
-                        : isSel
+                        : showSelAccent
                           ? 'var(--fg)'
-                          : hi && isPathFiltered
-                            ? 'var(--fg-3)'
+                          : hi && isHoverFiltering
+                            ? 'var(--fg-2)'
                             : 'var(--line-strong)'
                     }
-                    strokeWidth={isSel ? 1.5 : isTailscale ? 1.15 : 1}
+                    strokeWidth={showSelAccent ? 1.5 : hi && isHoverFiltering ? 1.3 : isTailscale ? 1.15 : 1}
+                    className="topo-card-rect"
                   />
                   {isTailscale && (
                     <rect
@@ -816,16 +869,16 @@ export const TopologyCanvas: React.FC<Props> = ({
                   cx="418"
                   cy={midY}
                   r="3"
-                  fill={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--bg-surface)'}
-                  stroke={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  fill={isTailscale ? 'var(--ts)' : showSelAccent ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={isTailscale ? 'var(--ts)' : showSelAccent ? 'var(--fg)' : hi && isHoverFiltering ? 'var(--fg-2)' : 'var(--fg-3)'}
                   strokeWidth="1.3"
                 />
                 <circle
                   cx="582"
                   cy={midY}
                   r="3"
-                  fill={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--bg-surface)'}
-                  stroke={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  fill={isTailscale ? 'var(--ts)' : showSelAccent ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={isTailscale ? 'var(--ts)' : showSelAccent ? 'var(--fg)' : hi && isHoverFiltering ? 'var(--fg-2)' : 'var(--fg-3)'}
                   strokeWidth="1.3"
                 />
 
@@ -894,6 +947,8 @@ export const TopologyCanvas: React.FC<Props> = ({
             const isDirect = row.kind === 'direct'
             const isTailscale = row.kind === 'tailscale'
             const isChained = Boolean(row.detourRelay)
+            const showSelAccent = isSel && (!isHoverFiltering || hi)
+            const isPrimaryFocus = hi && (isHoverFiltering || isSel)
             const sparkPath =
               !isDirect && !isTailscale && !row.isError
                 ? buildSmoothSparkPath(row.history, 646, y + h - 13, 178, 10)
@@ -902,16 +957,17 @@ export const TopologyCanvas: React.FC<Props> = ({
             return (
               <g
                 key={`exit-${row.id}`}
-                style={{ cursor: 'pointer', opacity: hi ? 1 : dimCardOpacity }}
-                onMouseEnter={() => setHovered({ kind: 'group', id: row.id })}
-                onMouseLeave={() => setHovered(null)}
+                className="topo-card"
+                style={{ opacity: hi ? 1 : dimCardOpacity }}
+                onMouseEnter={() => enterHover({ kind: 'group', id: row.id })}
+                onMouseLeave={scheduleClearHover}
                 onClick={(e) => {
                   e.stopPropagation()
                   setDrawerError(null)
                   setInspect(isSel ? null : { kind: 'group', id: row.id })
                 }}
               >
-                <g filter={isSel ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
+                <g filter={isPrimaryFocus ? 'url(#vane-active-shadow)' : 'url(#vane-card-shadow)'}>
                   <rect
                     x="632"
                     y={y}
@@ -921,16 +977,17 @@ export const TopologyCanvas: React.FC<Props> = ({
                     fill="var(--bg-surface)"
                     stroke={
                       isTailscale
-                        ? isSel
+                        ? showSelAccent || (hi && isHoverFiltering)
                           ? 'var(--ts)'
                           : 'var(--ts-border)'
-                        : isSel
+                        : showSelAccent
                           ? 'var(--fg)'
-                          : hi && isPathFiltered
-                            ? 'var(--fg-3)'
+                          : hi && isHoverFiltering
+                            ? 'var(--fg-2)'
                             : 'var(--line-strong)'
                     }
-                    strokeWidth={isSel ? 1.5 : isTailscale ? 1.15 : 1}
+                    strokeWidth={showSelAccent ? 1.5 : hi && isHoverFiltering ? 1.3 : isTailscale ? 1.15 : 1}
+                    className="topo-card-rect"
                   />
                   {isTailscale && (
                     <>
@@ -960,8 +1017,8 @@ export const TopologyCanvas: React.FC<Props> = ({
                   cx="632"
                   cy={midY}
                   r="3.2"
-                  fill={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--bg-surface)'}
-                  stroke={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  fill={isTailscale ? 'var(--ts)' : showSelAccent ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={isTailscale ? 'var(--ts)' : showSelAccent ? 'var(--fg)' : hi && isHoverFiltering ? 'var(--fg-2)' : 'var(--fg-3)'}
                   strokeWidth="1.3"
                 />
 

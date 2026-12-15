@@ -24,6 +24,19 @@ func MatchRule(cfg model.VaneConfig, selections map[string]string, domain string
 	groupTag = "PROXY"
 	ruleDesc = "final(PROXY)"
 
+	if cfg.Base.Tailscale.Enabled {
+		if host == "ts.net" || strings.HasSuffix(host, ".ts.net") {
+			ruleDesc = "tailscale(magicdns)"
+			groupTag = "TAILSCALE"
+			goto resolved
+		}
+		if strings.HasPrefix(host, "100.") {
+			ruleDesc = "tailscale(100.64.0.0/10)"
+			groupTag = "TAILSCALE"
+			goto resolved
+		}
+	}
+
 	for _, r := range cfg.Rules {
 		switch r.Type {
 		case "domain":
@@ -70,6 +83,8 @@ resolved:
 	}
 	if exitTag == "DIRECT" {
 		exitRegion = "CN"
+	} else if exitTag == "TAILSCALE" {
+		exitRegion = "TSNET"
 	}
 	return ruleDesc, groupTag, exitTag, exitRegion
 }
@@ -91,6 +106,8 @@ func TraceURL(ctx context.Context, cfg model.VaneConfig, selections map[string]s
 	}
 	if exitTag == "DIRECT" {
 		res.DNSServer = "domestic-doh (223.5.5.5)"
+	} else if exitTag == "TAILSCALE" {
+		res.DNSServer = "tailscale-magicdns (tsnet)"
 	}
 
 	if !liveProbe {

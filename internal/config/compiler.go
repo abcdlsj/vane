@@ -69,11 +69,23 @@ func Compile(cfg model.VaneConfig, sceneID string, prevCompiled string) model.Va
 		Message: filterMsg,
 	})
 
+	tsEnabled := cfg.Base.Tailscale.Enabled
+
 	// Merge TUN excludes (Base + Scene + CoexistPresets)
-	presetExcludes, presetDNS := expandCoexistPresets(scene.CoexistPresets)
+	presetExcludes, presetDNS := expandCoexistPresets(scene.CoexistPresets, tsEnabled)
 	excludes := make([]string, 0, len(cfg.Base.TUN.ExcludeAddress)+len(scene.ExtraExcludes)+len(presetExcludes))
-	excludes = append(excludes, cfg.Base.TUN.ExcludeAddress...)
+	for _, ex := range cfg.Base.TUN.ExcludeAddress {
+		if tsEnabled && strings.TrimSpace(ex) == "100.64.0.0/10" {
+			continue
+		}
+		if !slices.Contains(excludes, ex) {
+			excludes = append(excludes, ex)
+		}
+	}
 	for _, ex := range append(scene.ExtraExcludes, presetExcludes...) {
+		if tsEnabled && strings.TrimSpace(ex) == "100.64.0.0/10" {
+			continue
+		}
 		if !slices.Contains(excludes, ex) {
 			excludes = append(excludes, ex)
 		}
@@ -89,16 +101,23 @@ func Compile(cfg model.VaneConfig, sceneID string, prevCompiled string) model.Va
 		scene.DNSOverrides = merged
 	}
 
-	// Check required excludes invariant (e.g., 198.18.0.0/16 & 100.64.0.0/10)
+	// Check required excludes invariant (e.g., 198.18.0.0/16 & 100.64.0.0/10).
+	// When embedded Tailscale is enabled, 100.64.0.0/10 must enter TUN so
+	// sing-box routes it into the native TAILSCALE endpoint.
 	exclOK := true
 	var missingExcl []string
+	var activeReqs []string
 	for _, req := range cfg.Invariants.RequiredExcludes {
+		if tsEnabled && strings.TrimSpace(req) == "100.64.0.0/10" {
+			continue
+		}
+		activeReqs = append(activeReqs, req)
 		if !slices.Contains(excludes, req) {
 			exclOK = false
 			missingExcl = append(missingExcl, req)
 		}
 	}
-	exclMsg := fmt.Sprintf("all required CIDRs excluded from TUN (%s)", strings.Join(cfg.Invariants.RequiredExcludes, ", "))
+	exclMsg := fmt.Sprintf("all required CIDRs excluded from TUN (%s)", strings.Join(activeReqs, ", "))
 	if !exclOK {
 		exclMsg = fmt.Sprintf("missing required TUN exclusions: %s", strings.Join(missingExcl, ", "))
 		res.Errors = append(res.Errors, exclMsg)
@@ -159,7 +178,7 @@ func Compile(cfg model.VaneConfig, sceneID string, prevCompiled string) model.Va
 			continue
 		}
 		for _, m := range g.Outbounds {
-			if m == "DIRECT" || m == "REJECT" {
+			if m == "DIRECT" || m == "REJECT" || (tsEnabled && m == "TAILSCALE") {
 				continue
 			}
 			if _, isNode := nodeTags[m]; !isNode {
@@ -178,7 +197,7 @@ func Compile(cfg model.VaneConfig, sceneID string, prevCompiled string) model.Va
 	})
 
 	// Check detour chain integrity & DAG acyclicity
-	detourOK, detourErrs := validateDetourChains(cfg.Nodes, nodeTags, groupTags)
+	detourOK, detourErrs := validateDetourChains(cfg.Nodes, nodeTags, groupTags, tsEnabled)
 	detourMsg := "all proxy detour chains are valid and acyclic"
 	if !detourOK {
 		detourMsg = detourErrs[0]
@@ -189,6 +208,23 @@ func Compile(cfg model.VaneConfig, sceneID string, prevCompiled string) model.Va
 		Passed:  detourOK,
 		Message: detourMsg,
 	})
+
+	if tsEnabled {
+		tsOK := true
+		tsMsg := "embedded Tailscale endpoint active (100.64.0.0/10 + *.ts.net MagicDNS)"
+		if cu := strings.TrimSpace(cfg.Base.Tailscale.ControlURL); cu != "" {
+			if u, err := url.Parse(cu); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				tsOK = false
+				tsMsg = fmt.Sprintf("invalid tailscale.control_url %q", cu)
+				res.Errors = append(res.Errors, tsMsg)
+			}
+		}
+		res.Invariants = append(res.Invariants, model.InvariantCheck{
+			Name:    "tailscale-embedded",
+			Passed:  tsOK,
+			Message: tsMsg,
+		})
+	}
 
 	// Check proxy server IP loop guard (automatically emitted in compiled route rules)
 	res.Invariants = append(res.Invariants, model.InvariantCheck{
@@ -293,6 +329,20 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 	}
 
 	dnsRules := []map[string]any{}
+	if cfg.Base.Tailscale.Enabled {
+		dnsServers = append(dnsServers, map[string]any{
+			"tag":                      "dns-tailscale",
+			"type":                     "tailscale",
+			"endpoint":                 "TAILSCALE",
+			"accept_default_resolvers": false,
+		})
+		// MagicDNS must precede FakeIP and fake_ip_filter bypass rules so
+		// *.ts.net always resolves to real 100.x Tailnet addresses.
+		dnsRules = append(dnsRules, map[string]any{
+			"domain_suffix": []string{"ts.net"},
+			"server":        "dns-tailscale",
+		})
+	}
 
 	// Per-domain policies from Base + Scene (sorted for deterministic compiled output)
 	basePolDomains := make([]string, 0, len(cfg.Base.DNS.DomainPolicies))
@@ -540,6 +590,12 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 			"outbound": "DIRECT",
 		})
 	}
+	if cfg.Base.Tailscale.Enabled {
+		routeRules = append(routeRules, map[string]any{
+			"ip_cidr":  []string{"100.64.0.0/10"},
+			"outbound": "TAILSCALE",
+		})
+	}
 	blockQUIC := cfg.Base.BlockQUIC
 	if scene.BlockQUIC != nil {
 		blockQUIC = *scene.BlockQUIC
@@ -603,7 +659,7 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 		routeObj["rule_set"] = ruleSetDefs
 	}
 
-	return map[string]any{
+	doc := map[string]any{
 		"log": map[string]any{
 			"level":     fallbackStr(cfg.Base.LogLevel, "warn"),
 			"timestamp": true,
@@ -626,6 +682,41 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 			},
 		},
 	}
+	if cfg.Base.Tailscale.Enabled {
+		ts := cfg.Base.Tailscale
+		ep := map[string]any{
+			"type":            "tailscale",
+			"tag":             "TAILSCALE",
+			"state_directory": fallbackStr(strings.TrimSpace(ts.StateDirectory), "tailscale"),
+			"accept_routes":   ts.AcceptRoutes,
+		}
+		if v := strings.TrimSpace(ts.AuthKey); v != "" {
+			ep["auth_key"] = v
+		}
+		if v := strings.TrimSpace(ts.ControlURL); v != "" {
+			ep["control_url"] = v
+		}
+		if v := strings.TrimSpace(ts.Hostname); v != "" {
+			ep["hostname"] = v
+		}
+		if ts.Ephemeral {
+			ep["ephemeral"] = true
+		}
+		if v := strings.TrimSpace(ts.ExitNode); v != "" {
+			ep["exit_node"] = v
+			if ts.ExitNodeAllowLANAccess {
+				ep["exit_node_allow_lan_access"] = true
+			}
+		}
+		if len(ts.AdvertiseRoutes) > 0 {
+			ep["advertise_routes"] = ts.AdvertiseRoutes
+		}
+		if ts.AdvertiseExitNode {
+			ep["advertise_exit_node"] = true
+		}
+		doc["endpoints"] = []map[string]any{ep}
+	}
+	return doc
 }
 
 func compileNode(n model.NodeConfig) map[string]any {
@@ -937,11 +1028,14 @@ func UnifiedLineDiff(a, b string) string {
 	return strings.Join(out, "\n")
 }
 
-func expandCoexistPresets(presets []string) (excludes []string, dnsOverrides map[string]string) {
+func expandCoexistPresets(presets []string, embeddedTailscale bool) (excludes []string, dnsOverrides map[string]string) {
 	dnsOverrides = map[string]string{}
 	for _, raw := range presets {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
 		case "tailscale":
+			if embeddedTailscale {
+				continue
+			}
 			excludes = append(excludes, "100.64.0.0/10")
 			dnsOverrides["ts.net"] = "100.100.100.100"
 		case "wireguard":
@@ -953,7 +1047,7 @@ func expandCoexistPresets(presets []string) (excludes []string, dnsOverrides map
 	return excludes, dnsOverrides
 }
 
-func validateDetourChains(nodes []model.NodeConfig, nodeTags map[string]model.NodeConfig, groupTags map[string]model.GroupConfig) (bool, []string) {
+func validateDetourChains(nodes []model.NodeConfig, nodeTags map[string]model.NodeConfig, groupTags map[string]model.GroupConfig, tsEnabled bool) (bool, []string) {
 	var errs []string
 	// Build adjacency for cycle detection across node detours and group members.
 	adj := map[string][]string{}
@@ -970,6 +1064,9 @@ func validateDetourChains(nodes []model.NodeConfig, nodeTags map[string]model.No
 			errs = append(errs, fmt.Sprintf("node %q detour cannot target built-in %q", n.Tag, d))
 			continue
 		}
+		if tsEnabled && d == "TAILSCALE" {
+			continue
+		}
 		_, isNode := nodeTags[d]
 		_, isGrp := groupTags[d]
 		if !isNode && !isGrp {
@@ -980,7 +1077,7 @@ func validateDetourChains(nodes []model.NodeConfig, nodeTags map[string]model.No
 	}
 	for _, g := range groupTags {
 		for _, m := range g.Outbounds {
-			if m == "DIRECT" || m == "REJECT" {
+			if m == "DIRECT" || m == "REJECT" || (tsEnabled && m == "TAILSCALE") {
 				continue
 			}
 			if _, ok := nodeTags[m]; ok {

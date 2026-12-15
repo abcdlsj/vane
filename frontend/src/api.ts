@@ -6,6 +6,7 @@ import type {
   EventRecord,
   RevisionRecord,
   SubscriptionRefreshResult,
+  TailscaleConfig,
   TopologyDetourEditRequest,
   TopologyLaneEditRequest,
   TopologySnapshot,
@@ -47,6 +48,8 @@ export const api = {
     request<ApplyResult>('/v1/tun', { method: 'POST', body: JSON.stringify({ enabled }) }),
   setSystemProxy: (enabled: boolean) =>
     request<ApplyResult>('/v1/sysproxy', { method: 'POST', body: JSON.stringify({ enabled }) }),
+  setTailscale: (cfg: TailscaleConfig & { clear_auth_key?: boolean }) =>
+    request<ApplyResult>('/v1/tailscale', { method: 'POST', body: JSON.stringify(cfg) }),
   trace: (domain: string, live: boolean) =>
     request<TraceResult>('/v1/trace', { method: 'POST', body: JSON.stringify({ domain, live }) }),
   bench: (target = 'https://www.gstatic.com/generate_204') =>

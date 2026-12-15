@@ -4,7 +4,7 @@ set -euo pipefail
 # Downloads official SagerNet/sing-box Libbox.xcframework into apps/ios/Frameworks/
 # so VaneTunnel can link the real sing-box core on physical iOS devices.
 
-SINGBOX_VERSION="${SINGBOX_VERSION:-1.11.9}"
+SINGBOX_VERSION="${SINGBOX_VERSION:-1.14.9}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 IOS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 FW_DIR="$IOS_DIR/Frameworks"

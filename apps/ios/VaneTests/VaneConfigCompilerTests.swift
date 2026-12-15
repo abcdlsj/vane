@@ -108,4 +108,34 @@ final class VaneConfigCompilerTests: XCTestCase {
         XCTAssertEqual(aiGroup["interval"] as? String, "15m")
         XCTAssertEqual(aiGroup["idle_timeout"] as? String, "15m")
     }
+
+    func testEmbeddedTailscaleCompilation() throws {
+        var cfg = VaneConfig.starter()
+        cfg.tailscale = VaneTailscaleConfig(
+            enabled: true,
+            authKey: "tskey-auth-ios-test",
+            hostname: "vane-iphone",
+            acceptRoutes: true,
+            exitNode: "sg-exit"
+        )
+        let result = VaneConfigCompiler.compile(config: cfg, sceneID: "home", mode: .rule, powerProfile: .lowPower)
+        XCTAssertTrue(result.valid, "Expected embedded Tailscale config to compile cleanly: \(result.errors)")
+
+        let data = try XCTUnwrap(result.compiledJSON.data(using: .utf8))
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        let endpoints = try XCTUnwrap(json["endpoints"] as? [[String: Any]])
+        XCTAssertEqual(endpoints.count, 1)
+        XCTAssertEqual(endpoints.first?["type"] as? String, "tailscale")
+        XCTAssertEqual(endpoints.first?["tag"] as? String, "TAILSCALE")
+        XCTAssertEqual(endpoints.first?["hostname"] as? String, "vane-iphone")
+
+        let inbounds = try XCTUnwrap(json["inbounds"] as? [[String: Any]])
+        let excludes = try XCTUnwrap(inbounds.first?["route_exclude_address"] as? [String])
+        XCTAssertFalse(excludes.contains("100.64.0.0/10"))
+
+        let dns = try XCTUnwrap(json["dns"] as? [String: Any])
+        let dnsRules = try XCTUnwrap(dns["rules"] as? [[String: Any]])
+        XCTAssertEqual(dnsRules.first?["server"] as? String, "dns-tailscale")
+    }
 }

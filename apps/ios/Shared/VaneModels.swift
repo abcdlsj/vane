@@ -189,6 +189,37 @@ public struct VaneDNSConfig: Codable, Hashable, Sendable {
     public var fakeIPFilter: [String]
 }
 
+public struct VaneTailscaleConfig: Codable, Hashable, Sendable {
+    public var enabled: Bool
+    public var authKey: String
+    public var controlURL: String
+    public var hostname: String
+    public var acceptRoutes: Bool
+    public var exitNode: String
+    public var exitNodeAllowLANAccess: Bool
+    public var ephemeral: Bool
+
+    public init(
+        enabled: Bool = false,
+        authKey: String = "",
+        controlURL: String = "",
+        hostname: String = "",
+        acceptRoutes: Bool = true,
+        exitNode: String = "",
+        exitNodeAllowLANAccess: Bool = true,
+        ephemeral: Bool = false
+    ) {
+        self.enabled = enabled
+        self.authKey = authKey
+        self.controlURL = controlURL
+        self.hostname = hostname
+        self.acceptRoutes = acceptRoutes
+        self.exitNode = exitNode
+        self.exitNodeAllowLANAccess = exitNodeAllowLANAccess
+        self.ephemeral = ephemeral
+    }
+}
+
 public struct VaneConfig: Codable, Hashable, Sendable {
     public var version: Int
     public var profileName: String
@@ -199,6 +230,7 @@ public struct VaneConfig: Codable, Hashable, Sendable {
     public var blockQUIC: Bool
     public var tun: VaneTUNConfig
     public var dns: VaneDNSConfig
+    public var tailscale: VaneTailscaleConfig?
     public var scenes: [VaneScene]
     public var nodes: [VaneNode]
     public var groups: [VaneGroup]
@@ -235,6 +267,7 @@ public struct VaneConfig: Codable, Hashable, Sendable {
                 remoteDoH: ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"],
                 fakeIPFilter: ["*.lan", "*.local", "*.ts.net", "time.*.com", "ntp.*.com"]
             ),
+            tailscale: VaneTailscaleConfig(),
             scenes: [
                 VaneScene(
                     id: "home",

@@ -38,15 +38,33 @@ type VaneConfig struct {
 }
 
 type BaseConfig struct {
-	TUN         TUNConfig   `yaml:"tun" json:"tun"`
-	SystemProxy bool        `yaml:"system_proxy" json:"system_proxy"`
-	MixedPort   int         `yaml:"mixed_port" json:"mixed_port"`
-	ClashAPI   string      `yaml:"clash_api" json:"clash_api"`
-	DNS        DNSConfig   `yaml:"dns" json:"dns"`
-	LogLevel   string      `yaml:"log_level" json:"log_level"`
-	AutoHeal   AutoHealCfg `yaml:"auto_heal" json:"auto_heal"`
-	BlockQUIC  bool        `yaml:"block_overseas_quic" json:"block_overseas_quic"`
-	RollbackMs int         `yaml:"rollback_timeout_ms" json:"rollback_timeout_ms"`
+	TUN         TUNConfig       `yaml:"tun" json:"tun"`
+	SystemProxy bool            `yaml:"system_proxy" json:"system_proxy"`
+	MixedPort   int             `yaml:"mixed_port" json:"mixed_port"`
+	ClashAPI    string          `yaml:"clash_api" json:"clash_api"`
+	DNS         DNSConfig       `yaml:"dns" json:"dns"`
+	Tailscale   TailscaleConfig `yaml:"tailscale,omitempty" json:"tailscale,omitempty"`
+	LogLevel    string          `yaml:"log_level" json:"log_level"`
+	AutoHeal    AutoHealCfg     `yaml:"auto_heal" json:"auto_heal"`
+	BlockQUIC   bool            `yaml:"block_overseas_quic" json:"block_overseas_quic"`
+	RollbackMs  int             `yaml:"rollback_timeout_ms" json:"rollback_timeout_ms"`
+}
+
+// TailscaleConfig configures sing-box's native embedded Tailscale endpoint
+// (tsnet) and MagicDNS server so Vane can join a tailnet directly without
+// running the standalone Tailscale client.
+type TailscaleConfig struct {
+	Enabled                bool     `yaml:"enabled" json:"enabled"`
+	AuthKey                string   `yaml:"auth_key,omitempty" json:"auth_key,omitempty"`
+	ControlURL             string   `yaml:"control_url,omitempty" json:"control_url,omitempty"`
+	Hostname               string   `yaml:"hostname,omitempty" json:"hostname,omitempty"`
+	AcceptRoutes           bool     `yaml:"accept_routes,omitempty" json:"accept_routes,omitempty"`
+	ExitNode               string   `yaml:"exit_node,omitempty" json:"exit_node,omitempty"`
+	ExitNodeAllowLANAccess bool     `yaml:"exit_node_allow_lan_access,omitempty" json:"exit_node_allow_lan_access,omitempty"`
+	Ephemeral              bool     `yaml:"ephemeral,omitempty" json:"ephemeral,omitempty"`
+	StateDirectory         string   `yaml:"state_directory,omitempty" json:"state_directory,omitempty"`
+	AdvertiseRoutes        []string `yaml:"advertise_routes,omitempty" json:"advertise_routes,omitempty"`
+	AdvertiseExitNode      bool     `yaml:"advertise_exit_node,omitempty" json:"advertise_exit_node,omitempty"`
 }
 
 type TUNConfig struct {
@@ -240,31 +258,48 @@ type TrafficPoint struct {
 	DownBps   int64 `json:"down_bps"`
 }
 
+type TailscaleStatus struct {
+	Enabled                bool        `json:"enabled"`
+	State                  string      `json:"state"` // disabled | connected | auth_required | connecting | coexist
+	Hostname               string      `json:"hostname,omitempty"`
+	ControlURL             string      `json:"control_url,omitempty"`
+	TailnetIP              string      `json:"tailnet_ip,omitempty"`
+	ExitNode               string      `json:"exit_node,omitempty"`
+	AcceptRoutes           bool        `json:"accept_routes"`
+	ExitNodeAllowLANAccess bool        `json:"exit_node_allow_lan_access"`
+	Ephemeral              bool        `json:"ephemeral"`
+	HasAuthKey             bool        `json:"has_auth_key"`
+	AuthURL                string      `json:"auth_url,omitempty"`
+	Health                 HealthState `json:"health"`
+	Message                string      `json:"message,omitempty"`
+}
+
 type TopologySnapshot struct {
-	Timestamp     time.Time       `json:"timestamp"`
-	Mode          EngineMode      `json:"mode"`
-	EngineVersion string          `json:"engine_version"`
-	Revision      int             `json:"revision"`
-	SystemProxy   bool            `json:"system_proxy"`
-	MixedPort     int             `json:"mixed_port"`
-	TUNEnabled    bool            `json:"tun_enabled"`
-	TUNAddress    string          `json:"tun_address"`
-	FakeIPPool    string          `json:"fake_ip_pool"`
-	ActiveScene   string          `json:"active_scene"`
-	SceneName     string          `json:"scene_name"`
-	MemoryMB      float64         `json:"memory_mb"`
-	UptimeSec     int64           `json:"uptime_sec"`
-	UpBps         int64           `json:"up_bps"`
-	DownBps       int64           `json:"down_bps"`
-	ActiveConns   int             `json:"active_conns"`
-	Interfaces    []InterfaceInfo `json:"interfaces"`
-	Tunnels       []CoexistTunnel `json:"tunnels"`
-	Lanes         []LaneStatus    `json:"lanes,omitempty"`
-	Groups        []GroupStatus   `json:"groups"`
-	Nodes         []NodeStatus    `json:"nodes"`
-	RecentFlows   []FlowRecord    `json:"recent_flows"`
-	TrafficSeries []TrafficPoint  `json:"traffic_series"`
-	Alerts        []AlertItem     `json:"alerts"`
+	Timestamp     time.Time        `json:"timestamp"`
+	Mode          EngineMode       `json:"mode"`
+	EngineVersion string           `json:"engine_version"`
+	Revision      int              `json:"revision"`
+	SystemProxy   bool             `json:"system_proxy"`
+	MixedPort     int              `json:"mixed_port"`
+	TUNEnabled    bool             `json:"tun_enabled"`
+	TUNAddress    string           `json:"tun_address"`
+	FakeIPPool    string           `json:"fake_ip_pool"`
+	ActiveScene   string           `json:"active_scene"`
+	SceneName     string           `json:"scene_name"`
+	MemoryMB      float64          `json:"memory_mb"`
+	UptimeSec     int64            `json:"uptime_sec"`
+	UpBps         int64            `json:"up_bps"`
+	DownBps       int64            `json:"down_bps"`
+	ActiveConns   int              `json:"active_conns"`
+	Tailscale     *TailscaleStatus `json:"tailscale,omitempty"`
+	Interfaces    []InterfaceInfo  `json:"interfaces"`
+	Tunnels       []CoexistTunnel  `json:"tunnels"`
+	Lanes         []LaneStatus     `json:"lanes,omitempty"`
+	Groups        []GroupStatus    `json:"groups"`
+	Nodes         []NodeStatus     `json:"nodes"`
+	RecentFlows   []FlowRecord     `json:"recent_flows"`
+	TrafficSeries []TrafficPoint   `json:"traffic_series"`
+	Alerts        []AlertItem      `json:"alerts"`
 }
 
 type AlertItem struct {

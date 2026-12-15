@@ -11,6 +11,12 @@ struct ConfigView: View {
     @State private var importError: String?
     @State private var isImporting = false
     @State private var newSSID = ""
+    @State private var tsHostname = ""
+    @State private var tsAuthKey = ""
+    @State private var tsExitNode = ""
+    @State private var tsControlURL = ""
+    @State private var tsAcceptRoutes = true
+    @State private var tsExpanded = false
 
     var body: some View {
         NavigationStack {
@@ -107,6 +113,140 @@ struct ConfigView: View {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .stroke(VanePalette.line, lineWidth: 1)
                     )
+
+                    // Embedded Tailscale Mesh Section (coexists with single iOS VPN slot)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            HStack(spacing: 6) {
+                                TailscaleDotsGlyph(size: 11)
+                                    .foregroundStyle(VanePalette.ts)
+                                Text("EMBEDDED TAILSCALE")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .tracking(0.8)
+                                    .foregroundStyle(VanePalette.ts)
+                            }
+                            Spacer()
+                            if controller.config.tailscale?.enabled == true {
+                                Text("TSNET")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(VanePalette.ts)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(VanePalette.tsSoft, in: Capsule())
+                            }
+                        }
+
+                        VStack(spacing: 0) {
+                            Toggle(isOn: Binding(
+                                get: { controller.config.tailscale?.enabled ?? false },
+                                set: { enabled in
+                                    var next = controller.config.tailscale ?? VaneTailscaleConfig()
+                                    next.enabled = enabled
+                                    if !tsHostname.isEmpty { next.hostname = tsHostname }
+                                    if !tsAuthKey.isEmpty { next.authKey = tsAuthKey }
+                                    next.exitNode = tsExitNode
+                                    next.controlURL = tsControlURL
+                                    next.acceptRoutes = tsAcceptRoutes
+                                    controller.updateTailscale(next)
+                                    if enabled { tsExpanded = true }
+                                }
+                            )) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Tailscale Mesh (tsnet)")
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(VanePalette.fg)
+                                    Text("Use proxy + Tailscale in one iOS VPN tunnel")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(VanePalette.fg3)
+                                }
+                            }
+                            .tint(VanePalette.ts)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+
+                            if tsExpanded || (controller.config.tailscale?.enabled ?? false) {
+                                Divider().overlay(VanePalette.line).padding(.leading, 14)
+
+                                VStack(alignment: .leading, spacing: 10) {
+                                    TextField("Hostname (e.g. vane-iphone)", text: $tsHostname)
+                                        .font(.system(size: 13, design: .monospaced))
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .padding(10)
+                                        .background(VanePalette.bgCanvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VanePalette.line, lineWidth: 1))
+
+                                    SecureField("Auth Key (tskey-auth-…)", text: $tsAuthKey)
+                                        .font(.system(size: 13, design: .monospaced))
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .padding(10)
+                                        .background(VanePalette.bgCanvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VanePalette.line, lineWidth: 1))
+
+                                    TextField("Exit Node (optional)", text: $tsExitNode)
+                                        .font(.system(size: 13, design: .monospaced))
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .padding(10)
+                                        .background(VanePalette.bgCanvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VanePalette.line, lineWidth: 1))
+
+                                    TextField("Control URL (optional Headscale)", text: $tsControlURL)
+                                        .font(.system(size: 13, design: .monospaced))
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .padding(10)
+                                        .background(VanePalette.bgCanvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(VanePalette.line, lineWidth: 1))
+
+                                    HStack {
+                                        Toggle("Accept subnet routes", isOn: $tsAcceptRoutes)
+                                            .font(.system(size: 13))
+                                            .tint(VanePalette.ts)
+                                    }
+
+                                    Button {
+                                        var next = controller.config.tailscale ?? VaneTailscaleConfig()
+                                        next.enabled = true
+                                        next.hostname = tsHostname.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        let ak = tsAuthKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if !ak.isEmpty { next.authKey = ak }
+                                        next.exitNode = tsExitNode.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        next.controlURL = tsControlURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        next.acceptRoutes = tsAcceptRoutes
+                                        controller.updateTailscale(next)
+                                    } label: {
+                                        Text("Save & Apply Tailscale")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 9)
+                                            .background(VanePalette.ts, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(14)
+                            }
+                        }
+                        .background(VanePalette.bgSidebar, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(
+                                    (controller.config.tailscale?.enabled ?? false) ? VanePalette.tsBorder : VanePalette.line,
+                                    lineWidth: 1
+                                )
+                        )
+                    }
+                    .onAppear {
+                        let ts = controller.config.tailscale ?? VaneTailscaleConfig()
+                        tsHostname = ts.hostname
+                        tsAuthKey = ts.authKey
+                        tsExitNode = ts.exitNode
+                        tsControlURL = ts.controlURL
+                        tsAcceptRoutes = ts.acceptRoutes
+                        tsExpanded = ts.enabled
+                    }
 
                     // Battery & Power Section (Promoted above Doctor for quick access)
                     VStack(alignment: .leading, spacing: 10) {

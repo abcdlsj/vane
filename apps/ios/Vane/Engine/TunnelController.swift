@@ -239,6 +239,18 @@ final class TunnelController {
         sendIPC(TunnelIPCRequest(command: .reloadConfig))
     }
 
+    func updateTailscale(_ next: VaneTailscaleConfig) {
+        var updated = config
+        updated.tailscale = next
+        config = updated
+        AppGroupStore.saveConfig(updated)
+        recompile()
+        syncWidgetSnapshot()
+        if isConnected {
+            sendIPC(TunnelIPCRequest(command: .reloadConfig))
+        }
+    }
+
     /// Stops all UI/telemetry polling immediately when the app leaves the foreground
     /// so Vane causes zero background CPU or radio wakeups.
     func handleScenePhase(_ phase: ScenePhase) {

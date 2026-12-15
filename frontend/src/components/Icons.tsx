@@ -39,3 +39,33 @@ export { default as TriangleAlertIcon } from 'kubai-icons-react/line/icons/trian
 export { default as WifiIcon } from 'kubai-icons-react/line/icons/wifi'
 export { default as XIcon } from 'kubai-icons-react/line/icons/x'
 export { default as ZapIcon } from 'kubai-icons-react/line/icons/zap'
+
+import React from 'react'
+
+// Signature 3x3 dot-matrix Tailscale mesh emblem
+export const TailscaleMeshIcon: React.FC<{ size?: number; className?: string }> = ({
+  size = 14,
+  className,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    className={className}
+    aria-hidden="true"
+  >
+    {/* Top row (dimmed) */}
+    <circle cx="3.2" cy="3.2" r="1.45" opacity="0.32" />
+    <circle cx="8" cy="3.2" r="1.45" opacity="0.32" />
+    <circle cx="12.8" cy="3.2" r="1.45" opacity="0.32" />
+    {/* Middle row (active mesh bar) */}
+    <circle cx="3.2" cy="8" r="1.5" opacity="1" />
+    <circle cx="8" cy="8" r="1.5" opacity="1" />
+    <circle cx="12.8" cy="8" r="1.5" opacity="1" />
+    {/* Bottom row (center anchor) */}
+    <circle cx="3.2" cy="12.8" r="1.45" opacity="0.32" />
+    <circle cx="8" cy="12.8" r="1.5" opacity="1" />
+    <circle cx="12.8" cy="12.8" r="1.45" opacity="0.32" />
+  </svg>
+)

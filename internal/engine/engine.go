@@ -26,6 +26,21 @@ import (
 	"github.com/abcdlsj/vane/internal/model"
 )
 
+// TailscaleRuntimeInfo summarizes live embedded Tailscale endpoint state
+// observed from the running routing engine.
+type TailscaleRuntimeInfo struct {
+	State     string
+	TailnetIP string
+	AuthURL   string
+	Message   string
+}
+
+// TailscaleObserver is an optional Engine capability for reporting live
+// embedded Tailscale status.
+type TailscaleObserver interface {
+	TailscaleRuntime() TailscaleRuntimeInfo
+}
+
 // Engine abstracts the routing core (real sing-box or isolated test engine)
 // so desktop, daemon, CLI, and future mobile builds share one lifecycle API.
 type Engine interface {
@@ -80,6 +95,20 @@ func NewIsolatedEngineWithProbe(enableTCPProbe bool) *IsolatedEngine {
 
 func (e *IsolatedEngine) Mode() model.EngineMode { return model.ModeSimulated }
 func (e *IsolatedEngine) Version() string        { return "sing-box 1.11.4 (isolated)" }
+
+func (e *IsolatedEngine) TailscaleRuntime() TailscaleRuntimeInfo {
+	e.mu.RLock()
+	enabled := e.cfg.Base.Tailscale.Enabled
+	e.mu.RUnlock()
+	if !enabled {
+		return TailscaleRuntimeInfo{State: "disabled"}
+	}
+	return TailscaleRuntimeInfo{
+		State:     "connected",
+		TailnetIP: "100.100.42.18",
+		Message:   "Embedded tsnet mesh active (isolated preview)",
+	}
+}
 
 func (e *IsolatedEngine) Start(_ context.Context, cfg model.VaneConfig, compiledJSON string) error {
 	e.mu.Lock()
@@ -585,6 +614,92 @@ func NewSingBoxEngine(binPath, workDir string) *SingBoxEngine {
 
 func (s *SingBoxEngine) Mode() model.EngineMode { return model.ModeSingBox }
 func (s *SingBoxEngine) BinPath() string        { return s.binPath }
+
+var (
+	reTailscaleAuthURL = regexp.MustCompile(`https?://[^\s"'<>]+(?:login\.tailscale\.com/[^\s"'<>]+|/register/[^\s"'<>]+)`)
+	reTailscaleIP      = regexp.MustCompile(`\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b`)
+)
+
+func (s *SingBoxEngine) TailscaleRuntime() TailscaleRuntimeInfo {
+	s.mu.RLock()
+	tsCfg := s.cfg.Base.Tailscale
+	workDir := s.workDir
+	running := s.cmd != nil
+	s.mu.RUnlock()
+
+	if !tsCfg.Enabled {
+		return TailscaleRuntimeInfo{State: "disabled"}
+	}
+	if !running {
+		return TailscaleRuntimeInfo{State: "connecting", Message: "Waiting for sing-box engine"}
+	}
+
+	var authURL, tailnetIP string
+	var sawReady bool
+	logPath := filepath.Join(workDir, "sing-box.log")
+	if f, err := os.Open(logPath); err == nil {
+		defer f.Close()
+		if fi, err := f.Stat(); err == nil {
+			const maxTail = 24 * 1024
+			if fi.Size() > maxTail {
+				_, _ = f.Seek(fi.Size()-maxTail, io.SeekStart)
+			}
+		}
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			line := sc.Text()
+			lower := strings.ToLower(line)
+			if !strings.Contains(lower, "tailscale") && !strings.Contains(lower, "tsnet") && !strings.Contains(lower, "login.tailscale.com") {
+				continue
+			}
+			if m := reTailscaleAuthURL.FindString(line); m != "" {
+				authURL = strings.TrimRight(m, ".,;)")
+				sawReady = false
+			}
+			if ip := reTailscaleIP.FindString(line); ip != "" {
+				tailnetIP = ip
+				authURL = ""
+				sawReady = true
+			}
+			if strings.Contains(lower, "tailscale started") || strings.Contains(lower, "running") {
+				sawReady = true
+			}
+		}
+	}
+
+	if authURL != "" {
+		return TailscaleRuntimeInfo{
+			State:   "auth_required",
+			AuthURL: authURL,
+			Message: "Open login URL to authorize this Vane node in your tailnet",
+		}
+	}
+
+	stateSub := strings.TrimSpace(tsCfg.StateDirectory)
+	if stateSub == "" {
+		stateSub = "tailscale"
+	}
+	stateDir := stateSub
+	if !filepath.IsAbs(stateDir) {
+		stateDir = filepath.Join(workDir, stateSub)
+	}
+	hasStateFile := false
+	if entries, err := os.ReadDir(stateDir); err == nil && len(entries) > 0 {
+		hasStateFile = true
+	}
+
+	if sawReady || tailnetIP != "" || hasStateFile || strings.TrimSpace(tsCfg.AuthKey) != "" {
+		return TailscaleRuntimeInfo{
+			State:     "connected",
+			TailnetIP: tailnetIP,
+			Message:   "Embedded tsnet endpoint active",
+		}
+	}
+	return TailscaleRuntimeInfo{
+		State:   "connecting",
+		Message: "Initializing embedded Tailscale mesh",
+	}
+}
 
 func (s *SingBoxEngine) Version() string {
 	out, err := exec.Command(s.binPath, "version").Output()

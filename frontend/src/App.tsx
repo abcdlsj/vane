@@ -2,7 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
 import { ConfigView } from './components/ConfigView'
 import { DoctorView } from './components/DoctorView'
-import { CheckIcon, ChevronDownIcon, RadarIcon, RotateCwIcon, SettingsIcon } from './components/Icons'
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  RadarIcon,
+  RotateCwIcon,
+  SettingsIcon,
+  TailscaleMeshIcon,
+} from './components/Icons'
 import { PopoverView } from './components/PopoverView'
 import { SettingsModal } from './components/SettingsModal'
 import { TopologyCanvas } from './components/TopologyCanvas'
@@ -32,6 +39,7 @@ export const App: React.FC = () => {
     menu_bar: 'icon',
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsFocusTailscale, setSettingsFocusTailscale] = useState(false)
   const [sceneMenuOpen, setSceneMenuOpen] = useState(false)
   const [traceModalOpen, setTraceModalOpen] = useState(false)
   const [traceInitialDomain, setTraceInitialDomain] = useState<string | undefined>(undefined)
@@ -283,8 +291,49 @@ export const App: React.FC = () => {
           })}
         </nav>
 
-        {/* Right: Live RTT Status Pill + Trace + Settings */}
+        {/* Right: Tailscale Mesh Pill + Live RTT Status Pill + Trace + Settings */}
         <div className="flex items-center gap-2 shrink-0 no-drag">
+          {snapshot?.tailscale?.enabled && (
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsFocusTailscale(true)
+                setSettingsOpen(true)
+              }}
+              title={
+                snapshot.tailscale.state === 'auth_required'
+                  ? t(lang, 'tailscaleAuthRequired')
+                  : `${t(lang, 'tailscaleTitle')} · ${snapshot.tailscale.tailnet_ip || snapshot.tailscale.hostname || 'tsnet'}`
+              }
+              className="h-[26px] px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11.5px] font-medium hover:brightness-95 active:scale-[0.97] cursor-pointer transition-all"
+              style={{
+                background: 'var(--ts-soft)',
+                border: '1px solid var(--ts-border)',
+                color: 'var(--ts)',
+              }}
+            >
+              <TailscaleMeshIcon size={12} className="shrink-0" />
+              <span className="truncate max-w-[92px]">
+                {snapshot.tailscale.state === 'auth_required'
+                  ? t(lang, 'tailscaleAuthRequired')
+                  : snapshot.tailscale.hostname || 'Tailscale'}
+              </span>
+              <span
+                className={`w-[5.5px] h-[5.5px] rounded-full shrink-0 ${
+                  snapshot.tailscale.state === 'auth_required' ? 'animate-pulse' : ''
+                }`}
+                style={{
+                  background:
+                    snapshot.tailscale.state === 'auth_required'
+                      ? 'var(--warn)'
+                      : snapshot.tailscale.state === 'connected'
+                        ? 'var(--ok)'
+                        : 'var(--ts)',
+                }}
+              />
+            </button>
+          )}
+
           <button
             type="button"
             disabled={benching}
@@ -324,7 +373,10 @@ export const App: React.FC = () => {
             type="button"
             title={t(lang, 'settings')}
             aria-label={t(lang, 'settings')}
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => {
+              setSettingsFocusTailscale(false)
+              setSettingsOpen(true)
+            }}
             className="w-[26px] h-[26px] rounded-[7px] inline-flex items-center justify-center text-[var(--fg-2)] hover:text-[var(--fg)] hover:bg-[var(--bg-hover)] active:scale-[0.95] cursor-pointer transition-all"
           >
             <SettingsIcon size={14} strokeWidth={1.8} />
@@ -347,6 +399,10 @@ export const App: React.FC = () => {
           onTraceDomain={(domain) => openQuickTrace(domain)}
           onRefresh={refresh}
           onOpenConfig={() => setTab('config')}
+          onOpenTailscaleSettings={() => {
+            setSettingsFocusTailscale(true)
+            setSettingsOpen(true)
+          }}
         />
       ) : (
         <main className="flex-1 overflow-y-auto bg-[var(--bg-surface)] min-h-0">
@@ -379,7 +435,12 @@ export const App: React.FC = () => {
         prefs={prefs}
         tunEnabled={snapshot?.tun_enabled ?? false}
         systemProxyEnabled={snapshot?.system_proxy ?? false}
-        onClose={() => setSettingsOpen(false)}
+        tailscale={snapshot?.tailscale}
+        initialExpandTailscale={settingsFocusTailscale}
+        onClose={() => {
+          setSettingsOpen(false)
+          setSettingsFocusTailscale(false)
+        }}
         onUpdatePrefs={updatePrefs}
         onToggleTUN={handleToggleTUN}
         onToggleSystemProxy={handleToggleSysProxy}

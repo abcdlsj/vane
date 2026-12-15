@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react'
 import { api } from '../api'
 import { type Lang, t } from '../i18n'
-import type { TUNServiceStatus, UIPreferences, UpdateStatus } from '../types'
-import { MoonIcon, RotateCwIcon, SunIcon, SunMoonIcon, XIcon } from './Icons'
+import type { TUNServiceStatus, TailscaleStatus, UIPreferences, UpdateStatus } from '../types'
+import { ArrowUpRightIcon, MoonIcon, RotateCwIcon, SunIcon, SunMoonIcon, TailscaleMeshIcon, XIcon } from './Icons'
 
 interface Props {
   open: boolean
   prefs: UIPreferences
   tunEnabled: boolean
   systemProxyEnabled: boolean
+  tailscale?: TailscaleStatus
+  initialExpandTailscale?: boolean
   onClose: () => void
   onUpdatePrefs: (next: UIPreferences) => void
   onToggleTUN: (enabled: boolean) => void
@@ -21,6 +23,8 @@ export const SettingsModal: React.FC<Props> = ({
   prefs,
   tunEnabled,
   systemProxyEnabled,
+  tailscale,
+  initialExpandTailscale = false,
   onClose,
   onUpdatePrefs,
   onToggleTUN,
@@ -34,6 +38,25 @@ export const SettingsModal: React.FC<Props> = ({
   const [tunSvc, setTunSvc] = useState<TUNServiceStatus | null>(null)
   const [tunSvcBusy, setTunSvcBusy] = useState<'install' | 'upgrade' | 'uninstall' | null>(null)
   const [tunSvcErr, setTunSvcErr] = useState<string | null>(null)
+  const [tsExpanded, setTsExpanded] = useState(false)
+  const [tsHostname, setTsHostname] = useState('')
+  const [tsAuthKey, setTsAuthKey] = useState('')
+  const [tsExitNode, setTsExitNode] = useState('')
+  const [tsControlURL, setTsControlURL] = useState('')
+  const [tsAcceptRoutes, setTsAcceptRoutes] = useState(true)
+  const [tsBusy, setTsBusy] = useState(false)
+  const [tsErr, setTsErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    setTsExpanded(initialExpandTailscale || Boolean(tailscale?.enabled))
+    setTsHostname(tailscale?.hostname ?? '')
+    setTsAuthKey('')
+    setTsExitNode(tailscale?.exit_node ?? '')
+    setTsControlURL(tailscale?.control_url ?? '')
+    setTsAcceptRoutes(tailscale?.accept_routes ?? true)
+    setTsErr(null)
+  }, [open, initialExpandTailscale, tailscale?.enabled])
 
   useEffect(() => {
     if (!open) return
@@ -132,6 +155,37 @@ export const SettingsModal: React.FC<Props> = ({
     }
   }
 
+  const handleToggleTailscale = async (nextEnabled: boolean) => {
+    setTsBusy(true)
+    setTsErr(null)
+    try {
+      const res = await api.setTailscale({
+        enabled: nextEnabled,
+        hostname: tsHostname.trim() || tailscale?.hostname || '',
+        auth_key: tsAuthKey.trim(),
+        exit_node: tsExitNode.trim(),
+        control_url: tsControlURL.trim(),
+        accept_routes: tsAcceptRoutes,
+        exit_node_allow_lan_access: true,
+      })
+      if (!res.applied && res.error) {
+        setTsErr(res.error)
+      } else {
+        setTsAuthKey('')
+        if (nextEnabled) setTsExpanded(true)
+      }
+      onRefresh?.()
+    } catch (e) {
+      setTsErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setTsBusy(false)
+    }
+  }
+
+  const handleSaveTailscale = async () => {
+    await handleToggleTailscale(true)
+  }
+
   if (!open) return null
   const lang: Lang = prefs.language
 
@@ -181,10 +235,10 @@ export const SettingsModal: React.FC<Props> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[420px] rounded-2xl bg-[var(--bg-surface)] border border-[var(--line-strong)] shadow-2xl overflow-hidden vane-modal-in"
+        className="w-full max-w-[440px] max-h-[86vh] flex flex-col rounded-2xl bg-[var(--bg-surface)] border border-[var(--line-strong)] shadow-2xl overflow-hidden vane-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-4 border-b border-[var(--line)] flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-[var(--line)] flex items-center justify-between shrink-0">
           <h2 className="text-[15px] font-semibold tracking-[-0.015em]">{t(lang, 'settingsTitle')}</h2>
           <button
             type="button"
@@ -195,7 +249,7 @@ export const SettingsModal: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="px-5 py-4 divide-y divide-[var(--line)]">
+        <div className="px-5 py-4 divide-y divide-[var(--line)] overflow-y-auto">
           {/* Theme */}
           <div className="py-3.5 first:pt-0 flex items-center justify-between gap-4">
             <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'appearance')}</span>
@@ -369,6 +423,158 @@ export const SettingsModal: React.FC<Props> = ({
             {tunSvcErr && (
               <div className="text-[11px] text-[var(--err)] break-words">{tunSvcErr}</div>
             )}
+          </div>
+
+          {/* Embedded Tailscale Mesh */}
+          <div className="py-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <TailscaleMeshIcon
+                    size={13}
+                    className="shrink-0"
+                  />
+                  <span className="text-[13px] font-medium whitespace-nowrap">
+                    {t(lang, 'tailscaleSetting')}
+                  </span>
+                  {tailscale?.enabled && (
+                    <span
+                      className="px-1.5 py-0.5 rounded-full text-[10px] font-medium mono"
+                      style={{
+                        background: 'var(--ts-soft)',
+                        color: 'var(--ts)',
+                        border: '1px solid var(--ts-border)',
+                      }}
+                    >
+                      {tailscale.state === 'auth_required'
+                        ? t(lang, 'tailscaleAuthRequired')
+                        : tailscale.tailnet_ip || t(lang, 'tailscaleConnected')}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[var(--fg-3)]">
+                  <span className="truncate">{t(lang, 'tailscaleHint')}</span>
+                  <button
+                    type="button"
+                    onClick={() => setTsExpanded((v) => !v)}
+                    className="text-[11px] text-[var(--fg-2)] hover:text-[var(--fg)] underline underline-offset-2 cursor-pointer shrink-0"
+                  >
+                    {t(lang, 'tailscaleConfigure')}
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={tsBusy}
+                onClick={() => void handleToggleTailscale(!(tailscale?.enabled ?? false))}
+                className="w-10 h-5.5 rounded-full relative transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+                style={{ background: tailscale?.enabled ? 'var(--ts)' : 'var(--line-strong)' }}
+              >
+                <span
+                  className="block w-4 h-4 rounded-full bg-white shadow-sm transition-transform"
+                  style={{ transform: tailscale?.enabled ? 'translateX(21px)' : 'translateX(3px)' }}
+                />
+              </button>
+            </div>
+
+            {tailscale?.enabled && tailscale.auth_url && (
+              <a
+                href={tailscale.auth_url}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12px] font-medium transition-opacity hover:opacity-90"
+                style={{
+                  background: 'var(--ts-soft)',
+                  border: '1px solid var(--ts-border)',
+                  color: 'var(--ts)',
+                }}
+              >
+                <span>{t(lang, 'tailscaleAuthBtn')}</span>
+                <ArrowUpRightIcon size={13} strokeWidth={2} />
+              </a>
+            )}
+
+            {tsExpanded && (
+              <div
+                className="rounded-xl p-3 space-y-2.5 text-[12px]"
+                style={{
+                  background: 'var(--bg-sidebar)',
+                  border: '1px solid var(--line)',
+                }}
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fg-3)]">{t(lang, 'tailscaleHostname')}</span>
+                    <input
+                      type="text"
+                      value={tsHostname}
+                      onChange={(e) => setTsHostname(e.target.value)}
+                      placeholder="vane-mac"
+                      className="w-full h-7 px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--line-strong)] text-[12px] mono text-[var(--fg)] focus:outline-none focus:border-[var(--ts)]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fg-3)]">{t(lang, 'tailscaleExitNode')}</span>
+                    <input
+                      type="text"
+                      value={tsExitNode}
+                      onChange={(e) => setTsExitNode(e.target.value)}
+                      placeholder={t(lang, 'tailscaleExitNodePlaceholder')}
+                      className="w-full h-7 px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--line-strong)] text-[12px] mono text-[var(--fg)] focus:outline-none focus:border-[var(--ts)]"
+                    />
+                  </label>
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fg-3)]">{t(lang, 'tailscaleAuthKey')}</span>
+                  <input
+                    type="password"
+                    value={tsAuthKey}
+                    onChange={(e) => setTsAuthKey(e.target.value)}
+                    placeholder={
+                      tailscale?.has_auth_key
+                        ? t(lang, 'tailscaleAuthKeySaved')
+                        : t(lang, 'tailscaleAuthKeyPlaceholder')
+                    }
+                    className="w-full h-7 px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--line-strong)] text-[12px] mono text-[var(--fg)] focus:outline-none focus:border-[var(--ts)]"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fg-3)]">{t(lang, 'tailscaleControlURL')}</span>
+                  <input
+                    type="text"
+                    value={tsControlURL}
+                    onChange={(e) => setTsControlURL(e.target.value)}
+                    placeholder={t(lang, 'tailscaleControlURLPlaceholder')}
+                    className="w-full h-7 px-2 rounded-md bg-[var(--bg-surface)] border border-[var(--line-strong)] text-[12px] mono text-[var(--fg)] focus:outline-none focus:border-[var(--ts)]"
+                  />
+                </label>
+
+                <div className="flex items-center justify-between pt-0.5">
+                  <label className="inline-flex items-center gap-2 text-[11.5px] text-[var(--fg-2)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={tsAcceptRoutes}
+                      onChange={(e) => setTsAcceptRoutes(e.target.checked)}
+                      className="accent-[var(--ts)]"
+                    />
+                    <span>{t(lang, 'tailscaleAcceptRoutes')}</span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={tsBusy}
+                    onClick={() => void handleSaveTailscale()}
+                    className="h-7 px-3 rounded-md text-[11.5px] font-medium cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
+                    style={{ background: 'var(--ts)', color: '#FFFFFF' }}
+                  >
+                    {tsBusy ? t(lang, 'tailscaleSaving') : t(lang, 'tailscaleSave')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {tsErr && <div className="text-[11px] text-[var(--err)] break-words">{tsErr}</div>}
           </div>
 
           {/* Launch at Login */}

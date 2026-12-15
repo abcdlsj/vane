@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react'
 import { api, formatBytes, formatBytesPerSec } from '../api'
 import { type Lang, t } from '../i18n'
 import type { GroupStatus, LaneStatus, NodeStatus, TopologySnapshot } from '../types'
-import { RotateCwIcon, XIcon } from './Icons'
+import { ArrowUpRightIcon, RotateCwIcon, TailscaleMeshIcon, XIcon } from './Icons'
 import { type EditModalTab, TopologyEditModal } from './TopologyEditModal'
 
 interface Props {
@@ -18,6 +18,7 @@ interface Props {
   onTraceDomain: (domain: string) => void
   onRefresh: () => Promise<void>
   onOpenConfig: () => void
+  onOpenTailscaleSettings?: () => void
 }
 
 function shortProto(proto?: string): string {
@@ -65,7 +66,7 @@ interface LaneCardModel {
 
 interface GroupRowModel {
   id: string
-  kind: 'group' | 'direct'
+  kind: 'group' | 'direct' | 'tailscale'
   kicker: string
   strategy: string
   exitTitle: string
@@ -109,6 +110,7 @@ export const TopologyCanvas: React.FC<Props> = ({
   onTraceDomain,
   onRefresh,
   onOpenConfig,
+  onOpenTailscaleSettings,
 }) => {
   const [inspect, setInspect] = useState<InspectTarget>(() => {
     const hasProxy = snapshot.groups.some((g) => g.tag === 'PROXY')
@@ -194,6 +196,38 @@ export const TopologyCanvas: React.FC<Props> = ({
       }
     })
 
+    if (snapshot.tailscale?.enabled) {
+      const ts = snapshot.tailscale
+      const tsFlows = snapshot.recent_flows.filter(
+        (f) => f.group === 'TAILSCALE' || f.exit === 'TAILSCALE',
+      )
+      const isAuthReq = ts.state === 'auth_required'
+      rows.push({
+        id: 'TAILSCALE',
+        kind: 'tailscale',
+        kicker: 'TAILSCALE',
+        strategy: 'tsnet',
+        exitTitle: ts.hostname || 'vane',
+        exitProto: 'mesh',
+        exitRegion: 'TSNET',
+        subBottom: ts.tailnet_ip
+          ? `${ts.tailnet_ip} · *.ts.net`
+          : ts.exit_node
+            ? `exit: ${ts.exit_node} · *.ts.net`
+            : '100.64.0.0/10 · MagicDNS',
+        rttText: isAuthReq
+          ? t(lang, 'tailscaleAuthRequired')
+          : ts.state === 'connected'
+            ? t(lang, 'tailscaleConnected')
+            : t(lang, 'tailscaleConnecting'),
+        ledColor: isAuthReq ? 'var(--warn)' : 'var(--ts)',
+        history: [],
+        flowCount: tsFlows.length,
+        flowBytes: tsFlows.reduce((acc, f) => acc + f.upload_bytes + f.download_bytes, 0),
+        isError: false,
+      })
+    }
+
     const directFlows = snapshot.recent_flows.filter(
       (f) => f.group === 'DIRECT' || f.exit === 'DIRECT',
     )
@@ -215,7 +249,7 @@ export const TopologyCanvas: React.FC<Props> = ({
     })
 
     return rows
-  }, [snapshot.groups, snapshot.recent_flows, nodeMap, tunnelNote, lang])
+  }, [snapshot.groups, snapshot.recent_flows, snapshot.tailscale, nodeMap, tunnelNote, lang])
 
   // Build Business Lanes (Col 2) from snapshot.lanes, with graceful fallback
   const laneCards: LaneCardModel[] = useMemo(() => {
@@ -230,17 +264,24 @@ export const TopologyCanvas: React.FC<Props> = ({
           }))
 
     const mapped = rawLanes.slice(0, 8).map((lane, idx) => {
-      const targetGroupId = groupTagSet.has(lane.outbound) ? lane.outbound : 'DIRECT'
+      const targetGroupId =
+        lane.outbound === 'TAILSCALE' && snapshot.tailscale?.enabled
+          ? 'TAILSCALE'
+          : groupTagSet.has(lane.outbound)
+            ? lane.outbound
+            : 'DIRECT'
       const sampleText =
         lane.samples && lane.samples.length > 0
           ? lane.samples.slice(0, 2).join(', ')
           : lane.matchers?.slice(0, 2).join(' · ') || lane.outbound
       const accentColor =
-        targetGroupId === 'AI'
-          ? 'var(--ai)'
-          : targetGroupId === 'DIRECT'
-            ? 'var(--fg-3)'
-            : 'var(--ok)'
+        targetGroupId === 'TAILSCALE'
+          ? 'var(--ts)'
+          : targetGroupId === 'AI'
+            ? 'var(--ai)'
+            : targetGroupId === 'DIRECT'
+              ? 'var(--fg-3)'
+              : 'var(--ok)'
       return {
         id: `lane:${lane.name}:${lane.outbound}:${idx}`,
         lane,
@@ -452,6 +493,9 @@ export const TopologyCanvas: React.FC<Props> = ({
             <filter id="vane-active-shadow" x="-15%" y="-15%" width="130%" height="145%">
               <feDropShadow dx="0" dy="8" stdDeviation="14" floodColor="#000000" floodOpacity="0.11" />
             </filter>
+            <pattern id="vane-ts-mesh-dots" width="10" height="10" patternUnits="userSpaceOnUse">
+              <circle cx="2.5" cy="2.5" r="1" fill="var(--ts)" fillOpacity="0.16" />
+            </pattern>
           </defs>
 
           {/* Subtle Column Kickers */}
@@ -481,14 +525,15 @@ export const TopologyCanvas: React.FC<Props> = ({
               Math.abs(midY - coreY) < 3
                 ? `M 168 ${coreY} L 218 ${midY}`
                 : `M 168 ${coreY} C 194 ${coreY}, 192 ${midY}, 218 ${midY}`
+            const isTailscale = item.targetGroupId === 'TAILSCALE'
             return (
               <path
                 key={`rail-c2l-${item.id}`}
                 d={dPath}
                 fill="none"
-                stroke={hi ? 'var(--fg)' : 'var(--fg-3)'}
-                strokeOpacity={hi ? (isPathFiltered ? 0.85 : 0.35) : 0.14}
-                strokeWidth={hi && isPathFiltered ? 1.65 : 1.2}
+                stroke={isTailscale ? 'var(--ts)' : hi ? 'var(--fg)' : 'var(--fg-3)'}
+                strokeOpacity={hi ? (isPathFiltered ? 0.85 : isTailscale ? 0.55 : 0.35) : 0.14}
+                strokeWidth={hi && isPathFiltered ? 1.65 : isTailscale ? 1.35 : 1.2}
                 strokeDasharray={item.targetGroupId === 'DIRECT' ? '3 3' : undefined}
               />
             )
@@ -499,6 +544,7 @@ export const TopologyCanvas: React.FC<Props> = ({
             const targetY = groupMidYMap.get(item.targetGroupId) ?? coreY
             const hi = isLaneHighlighted(item.id, item.targetGroupId)
             const isDirect = item.targetGroupId === 'DIRECT'
+            const isTailscale = item.targetGroupId === 'TAILSCALE'
             const dPath =
               Math.abs(midY - targetY) < 3
                 ? `M 368 ${midY} L 418 ${targetY}`
@@ -508,18 +554,18 @@ export const TopologyCanvas: React.FC<Props> = ({
                 <path
                   d={dPath}
                   fill="none"
-                  stroke={hi ? 'var(--fg)' : 'var(--fg-3)'}
-                  strokeOpacity={hi ? (isPathFiltered ? 0.92 : 0.42) : 0.14}
-                  strokeWidth={hi && isPathFiltered ? 1.7 : 1.25}
+                  stroke={isTailscale ? 'var(--ts)' : hi ? 'var(--fg)' : 'var(--fg-3)'}
+                  strokeOpacity={hi ? (isPathFiltered ? 0.92 : isTailscale ? 0.65 : 0.42) : 0.14}
+                  strokeWidth={hi && isPathFiltered ? 1.7 : isTailscale ? 1.4 : 1.25}
                   strokeDasharray={isDirect ? '3 3' : undefined}
                 />
-                {hi && isPathFiltered && !isDirect && (
+                {hi && (isPathFiltered || isTailscale) && !isDirect && (
                   <path
                     d={dPath}
                     fill="none"
                     stroke={item.accentColor}
-                    strokeWidth="2"
-                    strokeOpacity="0.8"
+                    strokeWidth={isPathFiltered ? 2 : 1.5}
+                    strokeOpacity={isPathFiltered ? 0.8 : 0.4}
                     className="rail-pulse"
                   />
                 )}
@@ -531,24 +577,25 @@ export const TopologyCanvas: React.FC<Props> = ({
           {groupLayouts.map(({ row, midY }) => {
             const hi = isGroupHighlighted(row.id)
             const isDirect = row.kind === 'direct'
+            const isTailscale = row.kind === 'tailscale'
             const dPath = `M 582 ${midY} L 632 ${midY}`
             return (
               <g key={`rail-g2e-${row.id}`}>
                 <path
                   d={dPath}
                   fill="none"
-                  stroke={hi ? 'var(--fg)' : 'var(--fg-3)'}
-                  strokeOpacity={hi ? (isPathFiltered ? 0.95 : 0.5) : 0.16}
-                  strokeWidth={hi && isPathFiltered ? 1.75 : 1.3}
+                  stroke={isTailscale ? 'var(--ts)' : hi ? 'var(--fg)' : 'var(--fg-3)'}
+                  strokeOpacity={hi ? (isPathFiltered ? 0.95 : isTailscale ? 0.7 : 0.5) : 0.16}
+                  strokeWidth={hi && isPathFiltered ? 1.75 : isTailscale ? 1.5 : 1.3}
                   strokeDasharray={isDirect ? '4 4' : undefined}
                 />
-                {!isDirect && !row.isError && hi && (isPathFiltered || snapshot.active_conns > 0) && (
+                {!isDirect && !row.isError && hi && (isPathFiltered || isTailscale || snapshot.active_conns > 0) && (
                   <path
                     d={dPath}
                     fill="none"
                     stroke={row.ledColor}
                     strokeWidth={isPathFiltered ? 2.1 : 1.6}
-                    strokeOpacity={isPathFiltered ? 0.9 : 0.35}
+                    strokeOpacity={isPathFiltered ? 0.9 : isTailscale ? 0.55 : 0.35}
                     className="rail-pulse"
                   />
                 )}
@@ -703,19 +750,22 @@ export const TopologyCanvas: React.FC<Props> = ({
             )
           })}
 
-          {/* COL 3: POLICY GROUPS & DIRECT */}
+          {/* COL 3: POLICY GROUPS, TAILSCALE MESH & DIRECT */}
           {groupLayouts.map(({ row, y, h, midY }) => {
             const isSel = inspect?.kind === 'group' && inspect.id === row.id
             const hi = isGroupHighlighted(row.id)
             const isDirect = row.kind === 'direct'
+            const isTailscale = row.kind === 'tailscale'
             const flowLabel =
               row.flowCount > 0
                 ? `${row.flowCount} ${t(lang, 'conns')}`
                 : row.flowBytes > 0
                   ? formatBytes(row.flowBytes)
-                  : isDirect
-                    ? 'bypass'
-                    : 'idle'
+                  : isTailscale
+                    ? 'mesh · magicdns'
+                    : isDirect
+                      ? 'bypass'
+                      : 'idle'
 
             return (
               <g
@@ -737,35 +787,70 @@ export const TopologyCanvas: React.FC<Props> = ({
                     height={h}
                     rx="11"
                     fill="var(--bg-surface)"
-                    stroke={isSel ? 'var(--fg)' : hi && isPathFiltered ? 'var(--fg-3)' : 'var(--line-strong)'}
-                    strokeWidth={isSel ? 1.45 : 1}
+                    stroke={
+                      isTailscale
+                        ? isSel
+                          ? 'var(--ts)'
+                          : 'var(--ts-border)'
+                        : isSel
+                          ? 'var(--fg)'
+                          : hi && isPathFiltered
+                            ? 'var(--fg-3)'
+                            : 'var(--line-strong)'
+                    }
+                    strokeWidth={isSel ? 1.5 : isTailscale ? 1.15 : 1}
                   />
+                  {isTailscale && (
+                    <rect
+                      x="418"
+                      y={y}
+                      width="164"
+                      height={h}
+                      rx="11"
+                      fill="var(--ts-soft)"
+                      pointerEvents="none"
+                    />
+                  )}
                 </g>
                 <circle
                   cx="418"
                   cy={midY}
                   r="3"
-                  fill={isSel ? 'var(--fg)' : 'var(--bg-surface)'}
-                  stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  fill={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--fg-3)'}
                   strokeWidth="1.3"
                 />
                 <circle
                   cx="582"
                   cy={midY}
                   r="3"
-                  fill={isSel ? 'var(--fg)' : 'var(--bg-surface)'}
-                  stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  fill={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--fg-3)'}
                   strokeWidth="1.3"
                 />
 
-                {/* Top Row: LED + Group Tag + Strategy Badge */}
-                <circle cx="434" cy={y + 21} r="3" fill={row.ledColor} />
+                {/* Top Row: LED (or 3x3 Tailscale Mesh glyph) + Group Tag + Strategy Badge */}
+                {isTailscale ? (
+                  <g transform={`translate(429, ${y + 14})`} fill="var(--ts)">
+                    <circle cx="2" cy="2" r="1.15" opacity="0.35" />
+                    <circle cx="6" cy="2" r="1.15" opacity="0.35" />
+                    <circle cx="10" cy="2" r="1.15" opacity="0.35" />
+                    <circle cx="2" cy="6" r="1.2" opacity="1" />
+                    <circle cx="6" cy="6" r="1.2" opacity="1" />
+                    <circle cx="10" cy="6" r="1.2" opacity="1" />
+                    <circle cx="2" cy="10" r="1.15" opacity="0.35" />
+                    <circle cx="6" cy="10" r="1.2" opacity="1" />
+                    <circle cx="10" cy="10" r="1.15" opacity="0.35" />
+                  </g>
+                ) : (
+                  <circle cx="434" cy={y + 21} r="3" fill={row.ledColor} />
+                )}
                 <text
-                  x="443"
+                  x={isTailscale ? '446' : '443'}
                   y={y + 25}
                   fontSize="12"
                   fontWeight="600"
-                  fill="var(--fg)"
+                  fill={isTailscale ? 'var(--ts)' : 'var(--fg)'}
                   letterSpacing="0.02em"
                 >
                   {truncateLabel(row.kicker, 10)}
@@ -775,7 +860,7 @@ export const TopologyCanvas: React.FC<Props> = ({
                   y={y + 24}
                   textAnchor="end"
                   fontSize="9.5"
-                  fill="var(--fg-3)"
+                  fill={isTailscale ? 'var(--ts)' : 'var(--fg-3)'}
                   className="mono"
                 >
                   {row.strategy}
@@ -802,14 +887,15 @@ export const TopologyCanvas: React.FC<Props> = ({
             )
           })}
 
-          {/* COL 4: ACTIVE EXITS & TWO-SEGMENT DETOUR CAPSULES */}
+          {/* COL 4: ACTIVE EXITS, TAILSCALE MESH ENDPOINT & TWO-SEGMENT DETOUR CAPSULES */}
           {groupLayouts.map(({ row, y, h, midY }) => {
             const isSel = inspect?.kind === 'group' && inspect.id === row.id
             const hi = isGroupHighlighted(row.id)
             const isDirect = row.kind === 'direct'
+            const isTailscale = row.kind === 'tailscale'
             const isChained = Boolean(row.detourRelay)
             const sparkPath =
-              !isDirect && !row.isError
+              !isDirect && !isTailscale && !row.isError
                 ? buildSmoothSparkPath(row.history, 646, y + h - 13, 178, 10)
                 : ''
 
@@ -833,44 +919,86 @@ export const TopologyCanvas: React.FC<Props> = ({
                     height={h}
                     rx="11"
                     fill="var(--bg-surface)"
-                    stroke={isSel ? 'var(--fg)' : hi && isPathFiltered ? 'var(--fg-3)' : 'var(--line-strong)'}
-                    strokeWidth={isSel ? 1.45 : 1}
+                    stroke={
+                      isTailscale
+                        ? isSel
+                          ? 'var(--ts)'
+                          : 'var(--ts-border)'
+                        : isSel
+                          ? 'var(--fg)'
+                          : hi && isPathFiltered
+                            ? 'var(--fg-3)'
+                            : 'var(--line-strong)'
+                    }
+                    strokeWidth={isSel ? 1.5 : isTailscale ? 1.15 : 1}
                   />
+                  {isTailscale && (
+                    <>
+                      <rect
+                        x="632"
+                        y={y}
+                        width="208"
+                        height={h}
+                        rx="11"
+                        fill="var(--ts-soft)"
+                        pointerEvents="none"
+                      />
+                      <rect
+                        x="772"
+                        y={y + 1}
+                        width="67"
+                        height={h - 2}
+                        rx="10"
+                        fill="url(#vane-ts-mesh-dots)"
+                        pointerEvents="none"
+                      />
+                    </>
+                  )}
                 </g>
 
                 <circle
                   cx="632"
                   cy={midY}
                   r="3.2"
-                  fill={isSel ? 'var(--fg)' : 'var(--bg-surface)'}
-                  stroke={isSel ? 'var(--fg)' : 'var(--fg-3)'}
+                  fill={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--bg-surface)'}
+                  stroke={isTailscale ? 'var(--ts)' : isSel ? 'var(--fg)' : 'var(--fg-3)'}
                   strokeWidth="1.3"
                 />
 
-                {/* Top Row: LED + Region/Proto or CHAIN kicker + RTT */}
+                {/* Top Row: LED + Region/Proto or CHAIN/TSNET kicker + RTT/Status */}
                 <circle cx="648" cy={y + 20} r="2.8" fill={row.ledColor} />
                 <text
                   x="657"
                   y={y + 24}
                   fontSize="9.5"
                   fontWeight="600"
-                  fill="var(--fg-3)"
+                  fill={isTailscale ? 'var(--ts)' : 'var(--fg-3)'}
                   letterSpacing="0.06em"
                   className="mono"
                 >
-                  {isChained
-                    ? 'CHAIN'
-                    : isDirect
-                      ? 'LOCAL'
-                      : [row.exitRegion, row.exitProto].filter(Boolean).join(' · ').toUpperCase() || 'EXIT'}
+                  {isTailscale
+                    ? 'TSNET · MESH'
+                    : isChained
+                      ? 'CHAIN'
+                      : isDirect
+                        ? 'LOCAL'
+                        : [row.exitRegion, row.exitProto].filter(Boolean).join(' · ').toUpperCase() || 'EXIT'}
                 </text>
                 <text
                   x="826"
                   y={y + 24}
                   textAnchor="end"
-                  fontSize="11.5"
-                  fontWeight={isSel ? '600' : '500'}
-                  fill={row.isError ? 'var(--err)' : isSel ? 'var(--fg)' : 'var(--fg-2)'}
+                  fontSize={isTailscale ? '10.5' : '11.5'}
+                  fontWeight={isSel || isTailscale ? '600' : '500'}
+                  fill={
+                    isTailscale
+                      ? row.ledColor
+                      : row.isError
+                        ? 'var(--err)'
+                        : isSel
+                          ? 'var(--fg)'
+                          : 'var(--fg-2)'
+                  }
                   className="mono"
                 >
                   {row.rttText}
@@ -952,9 +1080,16 @@ export const TopologyCanvas: React.FC<Props> = ({
                   </text>
                 )}
 
-                {/* Bottom Row: Sparkline or Direct Bypass Note */}
-                {isDirect ? (
-                  <text x="646" y={y + h - 11} fontSize="10" fill="var(--fg-3)" className="mono">
+                {/* Bottom Row: Sparkline, Tailscale Mesh Subline, or Direct Bypass Note */}
+                {isDirect || isTailscale ? (
+                  <text
+                    x="646"
+                    y={y + h - 11}
+                    fontSize="10"
+                    fill={isTailscale ? 'var(--ts)' : 'var(--fg-3)'}
+                    fillOpacity={isTailscale ? 0.85 : 1}
+                    className="mono"
+                  >
                     {truncateLabel(row.subBottom || 'LAN · Private', 26)}
                   </text>
                 ) : (
@@ -1065,9 +1200,11 @@ export const TopologyCanvas: React.FC<Props> = ({
                   ? t(lang, 'coreLabel')
                   : inspect.kind === 'lane'
                     ? t(lang, 'laneLabel')
-                    : inspect.id === 'DIRECT'
-                      ? t(lang, 'bypassLabel')
-                      : t(lang, 'policyGroup')}
+                    : inspect.id === 'TAILSCALE'
+                      ? t(lang, 'tailscaleTitle')
+                      : inspect.id === 'DIRECT'
+                        ? t(lang, 'bypassLabel')
+                        : t(lang, 'policyGroup')}
               </div>
               <div className="text-[15px] font-semibold text-[var(--fg)] mt-0.5 truncate">
                 {inspect.kind === 'core'
@@ -1334,6 +1471,94 @@ export const TopologyCanvas: React.FC<Props> = ({
                   )}
                 </div>
               </>
+            )}
+
+            {/* Case B0: Embedded Tailscale Mesh Inspector */}
+            {inspect.kind === 'group' && inspect.id === 'TAILSCALE' && snapshot.tailscale && (
+              <div className="px-[18px] py-3.5 space-y-3 text-[12px]">
+                <div
+                  className="rounded-xl p-3 space-y-2"
+                  style={{
+                    background: 'var(--ts-soft)',
+                    border: '1px solid var(--ts-border)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ts)]">
+                      <TailscaleMeshIcon size={13} />
+                      <span>{snapshot.tailscale.hostname || 'vane'}</span>
+                    </span>
+                    <span className="mono text-[10.5px] font-medium text-[var(--ts)]">
+                      {snapshot.tailscale.state === 'auth_required'
+                        ? t(lang, 'tailscaleAuthRequired')
+                        : snapshot.tailscale.state === 'connected'
+                          ? t(lang, 'tailscaleConnected')
+                          : t(lang, 'tailscaleConnecting')}
+                    </span>
+                  </div>
+                  {snapshot.tailscale.tailnet_ip && (
+                    <div className="mono text-[11px] text-[var(--fg-2)]">
+                      {snapshot.tailscale.tailnet_ip}
+                    </div>
+                  )}
+                  {snapshot.tailscale.auth_url && (
+                    <a
+                      href={snapshot.tailscale.auth_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium bg-[var(--ts)] text-white hover:opacity-90"
+                    >
+                      <span>{t(lang, 'tailscaleAuthBtn')}</span>
+                      <ArrowUpRightIcon size={12} strokeWidth={2} />
+                    </a>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--fg-3)]">{t(lang, 'tailscaleMeshRoutes')}</span>
+                    <span className="mono text-[var(--fg)]">100.64.0.0/10</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--fg-3)]">{t(lang, 'tailscaleMagicDNS')}</span>
+                    <span className="mono text-[var(--fg)]">*.ts.net</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--fg-3)]">{t(lang, 'tailscaleAcceptRoutes')}</span>
+                    <span className="mono text-[var(--fg-2)]">
+                      {snapshot.tailscale.accept_routes ? t(lang, 'on') : t(lang, 'off')}
+                    </span>
+                  </div>
+                  {snapshot.tailscale.exit_node && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--fg-3)]">{t(lang, 'tailscaleExitNode')}</span>
+                      <span className="mono text-[var(--fg)]">{snapshot.tailscale.exit_node}</span>
+                    </div>
+                  )}
+                  {snapshot.tailscale.control_url && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--fg-3)] shrink-0">{t(lang, 'tailscaleControlURL')}</span>
+                      <span className="mono text-[11px] text-[var(--fg-2)] truncate">
+                        {snapshot.tailscale.control_url}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {onOpenTailscaleSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenTailscaleSettings}
+                    className="w-full h-8 rounded-lg text-[12px] font-medium cursor-pointer transition-opacity hover:opacity-90"
+                    style={{
+                      background: 'var(--ts)',
+                      color: '#FFFFFF',
+                    }}
+                  >
+                    {t(lang, 'tailscaleConfigure')}
+                  </button>
+                )}
+              </div>
             )}
 
             {/* Case B: DIRECT Bypass Inspector */}

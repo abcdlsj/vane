@@ -86,6 +86,36 @@ export interface AlertItem {
   hint?: string
 }
 
+export interface TailscaleConfig {
+  enabled: boolean
+  auth_key?: string
+  control_url?: string
+  hostname?: string
+  accept_routes?: boolean
+  exit_node?: string
+  exit_node_allow_lan_access?: boolean
+  ephemeral?: boolean
+  state_directory?: string
+  advertise_routes?: string[]
+  advertise_exit_node?: boolean
+}
+
+export interface TailscaleStatus {
+  enabled: boolean
+  state: 'disabled' | 'connected' | 'auth_required' | 'connecting' | 'coexist'
+  hostname?: string
+  control_url?: string
+  tailnet_ip?: string
+  exit_node?: string
+  accept_routes: boolean
+  exit_node_allow_lan_access: boolean
+  ephemeral: boolean
+  has_auth_key: boolean
+  auth_url?: string
+  health: HealthState
+  message?: string
+}
+
 export interface TopologySnapshot {
   timestamp: string
   mode: 'sing-box' | 'isolated'
@@ -103,6 +133,7 @@ export interface TopologySnapshot {
   up_bps: number
   down_bps: number
   active_conns: number
+  tailscale?: TailscaleStatus
   interfaces: InterfaceInfo[]
   tunnels: CoexistTunnel[]
   lanes?: LaneStatus[]

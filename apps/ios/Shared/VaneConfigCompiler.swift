@@ -58,17 +58,27 @@ public enum VaneConfigCompiler {
         }
         invariants.append(InvariantCheck(name: "fake-ip-filter-syntax", passed: filterOK, message: filterMsg))
 
+        let tsEnabled = config.tailscale?.enabled ?? false
+
         // 4. Merge TUN excludes & check required excludes
-        var excludes = config.tun.excludeAddress
+        var excludes = config.tun.excludeAddress.filter { ex in
+            !(tsEnabled && ex.trimmingCharacters(in: .whitespaces) == "100.64.0.0/10")
+        }
         if let extra = scene?.extraExcludes {
             for ex in extra where !excludes.contains(ex) {
+                if tsEnabled && ex.trimmingCharacters(in: .whitespaces) == "100.64.0.0/10" {
+                    continue
+                }
                 excludes.append(ex)
             }
         }
-        let missingExcludes = config.requiredExcludes.filter { !excludes.contains($0) }
+        let activeRequiredExcludes = config.requiredExcludes.filter { req in
+            !(tsEnabled && req.trimmingCharacters(in: .whitespaces) == "100.64.0.0/10")
+        }
+        let missingExcludes = activeRequiredExcludes.filter { !excludes.contains($0) }
         let exclOK = missingExcludes.isEmpty
         let exclMsg = exclOK
-            ? "All required CIDRs excluded from TUN (\(config.requiredExcludes.joined(separator: ", ")))"
+            ? "All required CIDRs excluded from TUN (\(activeRequiredExcludes.joined(separator: ", ")))"
             : "Missing required TUN exclusions: \(missingExcludes.joined(separator: ", "))"
         if !exclOK { errors.append(exclMsg) }
         invariants.append(InvariantCheck(name: "tun-required-excludes", passed: exclOK, message: exclMsg))
@@ -120,6 +130,14 @@ public enum VaneConfigCompiler {
             passed: true,
             message: "\(powerProfile.label): \(powerProfile.tunStack) TUN stack, \(powerProfile.probeInterval) idle probe, \(powerProfile.logLevel) logs"
         ))
+
+        if tsEnabled {
+            invariants.append(InvariantCheck(
+                name: "tailscale-embedded",
+                passed: true,
+                message: "Embedded Tailscale endpoint active (100.64.0.0/10 + *.ts.net MagicDNS)"
+            ))
+        }
 
         // Build deterministic sing-box 1.11+ JSON
         let sbObject = buildSingBoxDictionary(config: config, scene: scene, excludes: excludes, mode: mode, powerProfile: powerProfile)
@@ -193,6 +211,11 @@ public enum VaneConfigCompiler {
         if !serverDomains.isEmpty {
             routeRules.append(["domain": serverDomains, "outbound": "DIRECT"])
         }
+        let tsCfg = config.tailscale
+        let tsEnabled = tsCfg?.enabled ?? false
+        if tsEnabled {
+            routeRules.append(["ip_cidr": ["100.64.0.0/10"], "outbound": "TAILSCALE"])
+        }
 
         let finalOutbound: String
         switch mode {
@@ -241,7 +264,19 @@ public enum VaneConfigCompiler {
                 "address": "fakeip"
             ]
         ]
-        _ = dnsServers // keep mutable if extended
+        var dnsRules: [[String: Any]] = []
+        if tsEnabled {
+            dnsServers.append([
+                "tag": "dns-tailscale",
+                "type": "tailscale",
+                "endpoint": "TAILSCALE",
+                "accept_default_resolvers": false
+            ])
+            dnsRules.append([
+                "domain_suffix": ["ts.net"],
+                "server": "dns-tailscale"
+            ])
+        }
 
         let inbounds: [[String: Any]] = [
             [
@@ -256,19 +291,24 @@ public enum VaneConfigCompiler {
             ]
         ]
 
-        return [
+        var dnsObj: [String: Any] = [
+            "servers": dnsServers,
+            "fakeip": [
+                "enabled": true,
+                "inet4_range": config.tun.fakeIPInet4Pool
+            ],
+            "final": mode == .direct ? "dns-domestic" : "dns-remote"
+        ]
+        if !dnsRules.isEmpty {
+            dnsObj["rules"] = dnsRules
+        }
+
+        var doc: [String: Any] = [
             "log": [
                 "level": powerProfile.logLevel,
                 "timestamp": false
             ],
-            "dns": [
-                "servers": dnsServers,
-                "fakeip": [
-                    "enabled": true,
-                    "inet4_range": config.tun.fakeIPInet4Pool
-                ],
-                "final": mode == .direct ? "dns-domestic" : "dns-remote"
-            ],
+            "dns": dnsObj,
             "inbounds": inbounds,
             "outbounds": outbounds,
             "route": [
@@ -282,6 +322,28 @@ public enum VaneConfigCompiler {
                 ]
             ]
         ]
+        if let ts = tsCfg, ts.enabled {
+            var ep: [String: Any] = [
+                "type": "tailscale",
+                "tag": "TAILSCALE",
+                "state_directory": "tailscale",
+                "accept_routes": ts.acceptRoutes
+            ]
+            let ak = ts.authKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ak.isEmpty { ep["auth_key"] = ak }
+            let cu = ts.controlURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cu.isEmpty { ep["control_url"] = cu }
+            let hn = ts.hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !hn.isEmpty { ep["hostname"] = hn }
+            if ts.ephemeral { ep["ephemeral"] = true }
+            let en = ts.exitNode.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !en.isEmpty {
+                ep["exit_node"] = en
+                if ts.exitNodeAllowLANAccess { ep["exit_node_allow_lan_access"] = true }
+            }
+            doc["endpoints"] = [ep]
+        }
+        return doc
     }
 
     private static func compileOutbound(_ node: VaneNode) -> [String: Any] {

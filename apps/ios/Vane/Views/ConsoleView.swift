@@ -10,6 +10,9 @@ struct ConsoleView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     headerBar
                     heroConsoleCard
+                    if let ts = controller.config.tailscale, ts.enabled {
+                        tailscaleMeshCard(ts)
+                    }
                     routingModeControl
                     activeGroupsSection
                     quickActionsRow
@@ -48,11 +51,25 @@ struct ConsoleView: View {
                 Circle()
                     .fill(controller.isConnected ? VanePalette.ok : VanePalette.fg3.opacity(0.45))
                     .frame(width: 8, height: 8)
-                Text("Vane")
-                    .font(.system(size: 20, weight: .semibold))
-                    .tracking(-0.4)
-                    .foregroundStyle(VanePalette.fg)
-            }
+                    Text("Vane")
+                        .font(.system(size: 20, weight: .semibold))
+                        .tracking(-0.4)
+                        .foregroundStyle(VanePalette.fg)
+
+                    if controller.config.tailscale?.enabled == true {
+                        HStack(spacing: 4) {
+                            TailscaleDotsGlyph(size: 10)
+                                .foregroundStyle(VanePalette.ts)
+                            Text("TSNET")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(VanePalette.ts)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(VanePalette.tsSoft, in: Capsule())
+                        .overlay(Capsule().stroke(VanePalette.tsBorder, lineWidth: 1))
+                    }
+                }
 
             Spacer()
 
@@ -213,6 +230,65 @@ struct ConsoleView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(VanePalette.line, lineWidth: 1)
+        )
+    }
+
+    // MARK: - Special Embedded Tailscale Mesh Card
+
+    private func tailscaleMeshCard(_ ts: VaneTailscaleConfig) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(VanePalette.tsSoft)
+                    .frame(width: 38, height: 38)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(VanePalette.tsBorder, lineWidth: 1)
+                    )
+                TailscaleDotsGlyph(size: 16)
+                    .foregroundStyle(VanePalette.ts)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("Tailscale Mesh")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(VanePalette.fg)
+                    Text(ts.hostname.isEmpty ? "vane-ios" : ts.hostname)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(VanePalette.ts)
+                }
+                Text(
+                    ts.exitNode.isEmpty
+                        ? "100.64.0.0/10 · *.ts.net MagicDNS"
+                        : "Exit: \(ts.exitNode) · *.ts.net MagicDNS"
+                )
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(VanePalette.fg2)
+                .lineLimit(1)
+            }
+
+            Spacer()
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(controller.isConnected ? VanePalette.ok : VanePalette.ts)
+                    .frame(width: 6, height: 6)
+                Text(controller.isConnected ? "ACTIVE" : "READY")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(VanePalette.ts)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(VanePalette.bgCard, in: Capsule())
+            .overlay(Capsule().stroke(VanePalette.tsBorder, lineWidth: 1))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(VanePalette.tsSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(VanePalette.tsBorder, lineWidth: 1)
         )
     }
 

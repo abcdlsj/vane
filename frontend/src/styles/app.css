@@ -42,6 +42,9 @@
   --warn-soft: rgba(217, 119, 6, 0.12);
   --err: #DC2626;
   --err-soft: rgba(220, 38, 38, 0.10);
+  --ts: #4F46E5;
+  --ts-soft: rgba(79, 70, 229, 0.09);
+  --ts-border: rgba(79, 70, 229, 0.28);
 }
 
 [data-theme="dark"] {
@@ -79,6 +82,9 @@
   --warn-soft: rgba(251, 191, 36, 0.14);
   --err: #F87171;
   --err-soft: rgba(248, 113, 113, 0.14);
+  --ts: #818CF8;
+  --ts-soft: rgba(129, 140, 248, 0.14);
+  --ts-border: rgba(129, 140, 248, 0.34);
 }
 
 * {

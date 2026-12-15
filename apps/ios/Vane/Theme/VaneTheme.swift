@@ -38,6 +38,10 @@ enum VanePalette {
     static let err        = adaptive(light: 0xB91C1C, dark: 0xF87171)
     static let errSoft    = adaptive(light: 0xB91C1C, dark: 0xF87171, lightAlpha: 0.10, darkAlpha: 0.14)
 
+    static let ts         = adaptive(light: 0x4F46E5, dark: 0x818CF8)
+    static let tsSoft     = adaptive(light: 0x4F46E5, dark: 0x818CF8, lightAlpha: 0.09, darkAlpha: 0.15)
+    static let tsBorder   = adaptive(light: 0x4F46E5, dark: 0x818CF8, lightAlpha: 0.28, darkAlpha: 0.34)
+
     static func rttColor(_ rttMs: Int?, health: NodeHealth = .unknown) -> Color {
         if health == .error { return err }
         guard let rttMs, rttMs > 0 else { return fg3 }
@@ -49,6 +53,7 @@ enum VanePalette {
     static func ruleBadgeColor(_ badge: String) -> (fg: Color, bg: Color) {
         switch badge.uppercased() {
         case "AI": return (ai, aiSoft)
+        case "TAILSCALE": return (ts, tsSoft)
         case "DIRECT": return (ok, okSoft)
         case "REJECT": return (err, errSoft)
         default: return (fg, bgSubtle)
@@ -82,5 +87,33 @@ enum VaneFormat {
             return String(format: "%dh %02dm", h, m)
         }
         return String(format: "%02d:%02d", m, s)
+    }
+}
+
+/// Signature 3x3 dot-matrix Tailscale mesh glyph.
+struct TailscaleDotsGlyph: View {
+    var size: CGFloat = 14
+
+    var body: some View {
+        let dot = size * 0.22
+        let gap = (size - dot * 3) / 2
+        VStack(spacing: gap) {
+            HStack(spacing: gap) {
+                Circle().frame(width: dot, height: dot).opacity(0.32)
+                Circle().frame(width: dot, height: dot).opacity(0.32)
+                Circle().frame(width: dot, height: dot).opacity(0.32)
+            }
+            HStack(spacing: gap) {
+                Circle().frame(width: dot, height: dot)
+                Circle().frame(width: dot, height: dot)
+                Circle().frame(width: dot, height: dot)
+            }
+            HStack(spacing: gap) {
+                Circle().frame(width: dot, height: dot).opacity(0.32)
+                Circle().frame(width: dot, height: dot)
+                Circle().frame(width: dot, height: dot).opacity(0.32)
+            }
+        }
+        .frame(width: size, height: size)
     }
 }

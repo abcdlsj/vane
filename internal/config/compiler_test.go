@@ -363,3 +363,73 @@ func TestDNSRulesMirrorProxyPriorityBeforeGeositeCN(t *testing.T) {
 		t.Fatalf("expected at least one dns-fakeip rule when TUN is enabled")
 	}
 }
+
+func TestCompileEmbeddedTailscale(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Base.TUN.Enabled = true
+	cfg.Scenes[0].CoexistPresets = []string{"tailscale"}
+	cfg.Base.Tailscale = model.TailscaleConfig{
+		Enabled:                true,
+		AuthKey:                "tskey-auth-test-123",
+		Hostname:               "vane-mac",
+		AcceptRoutes:           true,
+		ExitNode:               "sg-exit",
+		ExitNodeAllowLANAccess: true,
+	}
+
+	res := Compile(cfg, cfg.Scenes[0].ID, "")
+	if !res.Valid {
+		t.Fatalf("expected valid embedded Tailscale config, got errors: %v", res.Errors)
+	}
+
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(res.CompiledJSON), &doc); err != nil {
+		t.Fatalf("unmarshal compiled json: %v", err)
+	}
+
+	// Endpoints must include native tailscale endpoint.
+	eps, ok := doc["endpoints"].([]any)
+	if !ok || len(eps) != 1 {
+		t.Fatalf("expected 1 tailscale endpoint, got %#v", doc["endpoints"])
+	}
+	ep, _ := eps[0].(map[string]any)
+	if ep["type"] != "tailscale" || ep["tag"] != "TAILSCALE" || ep["hostname"] != "vane-mac" {
+		t.Fatalf("unexpected tailscale endpoint: %#v", ep)
+	}
+
+	// TUN route_exclude_address must NOT exclude 100.64.0.0/10 when embedded Tailscale is active.
+	inbounds, _ := doc["inbounds"].([]any)
+	for _, raw := range inbounds {
+		inb, _ := raw.(map[string]any)
+		if inb["type"] == "tun" {
+			excludes, _ := inb["route_exclude_address"].([]any)
+			for _, ex := range excludes {
+				if ex == "100.64.0.0/10" {
+					t.Fatalf("expected 100.64.0.0/10 to be removed from TUN excludes when embedded Tailscale is enabled")
+				}
+			}
+		}
+	}
+
+	// First DNS rule must route ts.net to dns-tailscale before fakeip / bypass rules.
+	dnsObj, _ := doc["dns"].(map[string]any)
+	dnsRules, _ := dnsObj["rules"].([]any)
+	if len(dnsRules) == 0 {
+		t.Fatalf("expected dns rules")
+	}
+	firstDNS, _ := dnsRules[0].(map[string]any)
+	if firstDNS["server"] != "dns-tailscale" {
+		t.Fatalf("expected first DNS rule to target dns-tailscale, got %#v", firstDNS)
+	}
+
+	// Verify real sing-box 1.14+ accepts the compiled JSON.
+	if bin, err := exec.LookPath("sing-box"); err == nil {
+		p := filepath.Join(t.TempDir(), "tailscale.json")
+		if err := os.WriteFile(p, []byte(res.CompiledJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(bin, "check", "-c", p).CombinedOutput(); err != nil {
+			t.Fatalf("sing-box check failed: %v\n%s", err, string(out))
+		}
+	}
+}

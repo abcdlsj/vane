@@ -8,6 +8,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   RotateCwIcon,
+  TailscaleMeshIcon,
 } from './Icons'
 
 interface Props {
@@ -136,6 +137,25 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
     setBusy(true)
     try {
       await api.setSystemProxy(!snapshot.system_proxy)
+      await onRefresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleToggleTailscale = async () => {
+    if (!snapshot.tailscale) return
+    setBusy(true)
+    try {
+      await api.setTailscale({
+        enabled: !snapshot.tailscale.enabled,
+        hostname: snapshot.tailscale.hostname,
+        control_url: snapshot.tailscale.control_url,
+        exit_node: snapshot.tailscale.exit_node,
+        accept_routes: snapshot.tailscale.accept_routes,
+        exit_node_allow_lan_access: snapshot.tailscale.exit_node_allow_lan_access,
+        ephemeral: snapshot.tailscale.ephemeral,
+      })
       await onRefresh()
     } finally {
       setBusy(false)
@@ -318,6 +338,40 @@ export const PopoverView: React.FC<Props> = ({ snapshot, prefs, scenes, onRefres
           </div>
         </button>
       </div>
+
+      {/* Special Embedded Tailscale Mesh Strip (when enabled) */}
+      {snapshot.tailscale?.enabled && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={handleToggleTailscale}
+          className="w-full px-4 py-2.5 flex items-center justify-between gap-2 border-b border-[var(--line)] cursor-pointer transition-colors hover:brightness-95"
+          style={{ background: 'var(--ts-soft)' }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <TailscaleMeshIcon size={13} className="text-[var(--ts)] shrink-0" />
+            <div className="min-w-0 text-left">
+              <div className="text-[12px] font-semibold text-[var(--ts)] truncate">
+                Tailscale · {snapshot.tailscale.hostname || 'vane'}
+              </div>
+              <div className="mono text-[10.5px] text-[var(--fg-2)] truncate">
+                {snapshot.tailscale.state === 'auth_required'
+                  ? t(lang, 'tailscaleAuthRequired')
+                  : snapshot.tailscale.tailnet_ip || '100.64.0.0/10 · *.ts.net'}
+              </div>
+            </div>
+          </div>
+          <span
+            className="inline-flex items-center w-8 h-[18px] rounded-full transition-colors shrink-0 p-[2px]"
+            style={{ background: 'var(--ts)' }}
+          >
+            <span
+              className="block w-[14px] h-[14px] rounded-full bg-white shadow-xs transition-transform"
+              style={{ transform: 'translateX(14px)' }}
+            />
+          </span>
+        </button>
+      )}
 
       {/* Minimal Collapsible Policy Rows */}
       <div className="divide-y divide-[var(--line)]">

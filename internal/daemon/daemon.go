@@ -413,6 +413,18 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 		}
 	}
 	for _, t := range tunnels {
+		if cfg.Base.Tailscale.Enabled && strings.EqualFold(t.Name, "Tailscale") {
+			if !d.opts.Demo {
+				alerts = append(alerts, model.AlertItem{
+					ID:       "tailscale-coexist-conflict",
+					Severity: model.HealthWarn,
+					Title:    fmt.Sprintf("Standalone Tailscale app also active (%s)", t.Interface),
+					Detail:   "Vane's embedded Tailscale endpoint is enabled while an external Tailscale tunnel is also up on 100.64.0.0/10.",
+					Hint:     "Quit or disconnect the standalone Tailscale app so Vane owns 100.64.0.0/10 cleanly.",
+				})
+			}
+			continue
+		}
 		if !t.Isolated {
 			alerts = append(alerts, model.AlertItem{
 				ID:       "tunnel-overlap-" + t.Interface,
@@ -435,6 +447,8 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 		}
 	}
 
+	tsStatus := buildTailscaleStatus(cfg, d.eng, tunnels)
+
 	return model.TopologySnapshot{
 		Timestamp:     time.Now(),
 		Mode:          d.eng.Mode(),
@@ -452,6 +466,7 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 		UpBps:         up,
 		DownBps:       down,
 		ActiveConns:   conns,
+		Tailscale:     tsStatus,
 		Interfaces:    ifaces,
 		Tunnels:       tunnels,
 		Lanes:         lanes,
@@ -541,6 +556,41 @@ func (d *Daemon) SetSystemProxy(ctx context.Context, enabled bool) model.ApplyRe
 	action := "Disable system proxy"
 	if enabled {
 		action = "Enable system proxy"
+	}
+	return d.ApplyConfig(ctx, model.ApplyRequest{
+		YAML:    raw,
+		SceneID: sceneID,
+		Comment: action,
+	})
+}
+
+// TailscaleUpdateRequest updates embedded Tailscale settings without forcing
+// clients to resend an already-stored auth_key.
+type TailscaleUpdateRequest struct {
+	model.TailscaleConfig
+	ClearAuthKey bool `json:"clear_auth_key,omitempty"`
+}
+
+func (d *Daemon) SetTailscale(ctx context.Context, req TailscaleUpdateRequest) model.ApplyResult {
+	d.mu.RLock()
+	cfg := d.cfg
+	sceneID := d.activeScene
+	d.mu.RUnlock()
+
+	prevAuthKey := cfg.Base.Tailscale.AuthKey
+	next := req.TailscaleConfig
+	if !req.ClearAuthKey && strings.TrimSpace(next.AuthKey) == "" {
+		next.AuthKey = prevAuthKey
+	}
+	cfg.Base.Tailscale = next
+
+	raw, err := config.MarshalYAML(cfg)
+	if err != nil {
+		return model.ApplyResult{Error: err.Error()}
+	}
+	action := "Disable embedded Tailscale"
+	if next.Enabled {
+		action = "Update embedded Tailscale"
 	}
 	return d.ApplyConfig(ctx, model.ApplyRequest{
 		YAML:    raw,
@@ -952,6 +1002,14 @@ func (d *Daemon) Handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, d.SetSystemProxy(r.Context(), req.Enabled))
 	})
+	mux.HandleFunc("POST /v1/tailscale", func(w http.ResponseWriter, r *http.Request) {
+		var req TailscaleUpdateRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, d.SetTailscale(r.Context(), req))
+	})
 	mux.HandleFunc("POST /v1/trace", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Domain string `json:"domain"`
@@ -1186,9 +1244,72 @@ func buildLaneStatuses(cfg model.VaneConfig, sceneID string) []model.LaneStatus 
 		addRule(r, false)
 	}
 
-	out := make([]model.LaneStatus, 0, len(order))
+	out := make([]model.LaneStatus, 0, len(order)+1)
+	if cfg.Base.Tailscale.Enabled {
+		out = append(out, model.LaneStatus{
+			Name:      "Tailnet",
+			Outbound:  "TAILSCALE",
+			RuleCount: 2,
+			Matchers:  []string{"ip_cidr", "magicdns"},
+			Samples:   []string{"100.64.0.0/10", "*.ts.net"},
+		})
+	}
 	for _, k := range order {
 		out = append(out, *byKey[k])
 	}
 	return out
+}
+
+func buildTailscaleStatus(cfg model.VaneConfig, eng engine.Engine, tunnels []model.CoexistTunnel) *model.TailscaleStatus {
+	ts := cfg.Base.Tailscale
+	st := &model.TailscaleStatus{
+		Enabled:                ts.Enabled,
+		State:                  "disabled",
+		Hostname:               strings.TrimSpace(ts.Hostname),
+		ControlURL:             strings.TrimSpace(ts.ControlURL),
+		ExitNode:               strings.TrimSpace(ts.ExitNode),
+		AcceptRoutes:           ts.AcceptRoutes,
+		ExitNodeAllowLANAccess: ts.ExitNodeAllowLANAccess,
+		Ephemeral:              ts.Ephemeral,
+		HasAuthKey:             strings.TrimSpace(ts.AuthKey) != "",
+		Health:                 model.HealthStandby,
+	}
+	if !ts.Enabled {
+		for _, t := range tunnels {
+			if strings.EqualFold(t.Name, "Tailscale") {
+				st.State = "coexist"
+				st.Health = model.HealthOK
+				st.Message = fmt.Sprintf("Coexisting with external Tailscale (%s)", t.Interface)
+				break
+			}
+		}
+		return st
+	}
+	if st.Hostname == "" {
+		if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
+			st.Hostname = strings.TrimSuffix(strings.TrimSpace(h), ".local")
+		} else {
+			st.Hostname = "vane"
+		}
+	}
+	if obs, ok := eng.(engine.TailscaleObserver); ok {
+		rt := obs.TailscaleRuntime()
+		st.State = rt.State
+		st.TailnetIP = rt.TailnetIP
+		st.AuthURL = rt.AuthURL
+		st.Message = rt.Message
+	} else {
+		st.State = "connected"
+	}
+	switch st.State {
+	case "connected":
+		st.Health = model.HealthOK
+	case "auth_required":
+		st.Health = model.HealthWarn
+	case "connecting":
+		st.Health = model.HealthStandby
+	default:
+		st.Health = model.HealthStandby
+	}
+	return st
 }

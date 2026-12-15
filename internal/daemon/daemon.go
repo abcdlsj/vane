@@ -166,6 +166,18 @@ func New(opts Options) (*Daemon, error) {
 	}
 	d.initBinaryIdentity()
 
+	if obs, ok := eng.(engine.ProcessHealthObserver); ok {
+		obs.SetOnUnexpectedExit(func(exitErr error) {
+			detail := "process exited unexpectedly"
+			if exitErr != nil {
+				detail = exitErr.Error()
+			}
+			_ = d.store.AddEvent("error", "engine-crash",
+				fmt.Sprintf("sing-box exited unexpectedly (%s); DNS fail-opened if TUN was active", detail), "")
+			d.notify("crash")
+		})
+	}
+
 	var (
 		ifaces  []model.InterfaceInfo
 		tunnels []model.CoexistTunnel
@@ -400,16 +412,47 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 
 	up, down, conns, memMB, series := d.eng.TrafficStats()
 
+	engineAlive := true
+	if !d.opts.Demo && d.eng.Mode() == model.ModeSingBox {
+		if obs, ok := d.eng.(engine.ProcessHealthObserver); ok {
+			engineAlive = obs.IsAlive()
+		}
+	}
+
 	var alerts []model.AlertItem
-	if !d.opts.Demo && cfg.Base.TUN.Enabled {
-		if peers := netwatch.ObserveTUNPeers(cfg.Base.TUN.Inet4Address); len(peers) > 1 {
+	tunActive := cfg.Base.TUN.Enabled
+	if !d.opts.Demo && d.eng.Mode() == model.ModeSingBox {
+		if !engineAlive {
+			tunActive = false
 			alerts = append(alerts, model.AlertItem{
-				ID:       "tun-conflict",
-				Severity: model.HealthWarn,
-				Title:    fmt.Sprintf("Multiple TUN interfaces on %s (%s)", cfg.Base.TUN.Inet4Address, strings.Join(peers, ", ")),
-				Detail:   "Another proxy or VPN (such as Clash TUN) shares the same TUN subnet and may contend for routes or FakeIP DNS.",
-				Hint:     "Disable the other TUN client; Vane will automatically reclaim routes and flush DNS cache.",
+				ID:       "engine-down",
+				Severity: model.HealthError,
+				Title:    "sing-box routing core is not running",
+				Detail:   "The supervised sing-box subprocess exited unexpectedly; macOS DNS was fail-opened if TUN was active.",
+				Hint:     "Check sing-box logs and reload config or toggle TUN to restart the engine.",
 			})
+		} else if cfg.Base.TUN.Enabled {
+			peers := netwatch.ObserveTUNPeers(cfg.Base.TUN.Inet4Address)
+			tunActive = len(peers) > 0
+			if len(peers) == 0 {
+				alerts = append(alerts, model.AlertItem{
+					ID:       "tun-down",
+					Severity: model.HealthError,
+					Title:    fmt.Sprintf("TUN enabled in config but no active interface on %s", cfg.Base.TUN.Inet4Address),
+					Detail:   "Traffic is not currently intercepted by Vane TUN even though tun.enabled is true.",
+					Hint:     "Toggle TUN off and on, or inspect sing-box logs for interface/route errors.",
+				})
+			} else if len(peers) > 1 {
+				alerts = append(alerts, model.AlertItem{
+					ID:       "tun-conflict",
+					Severity: model.HealthWarn,
+					Title:    fmt.Sprintf("Multiple TUN interfaces on %s (%s)", cfg.Base.TUN.Inet4Address, strings.Join(peers, ", ")),
+					Detail:   "Another proxy or VPN (such as Clash TUN) shares the same TUN subnet and may contend for routes or FakeIP DNS.",
+					Hint:     "Disable the other TUN client; Vane will automatically reclaim routes and flush DNS cache.",
+				})
+			}
+		} else {
+			tunActive = false
 		}
 	}
 	for _, t := range tunnels {
@@ -457,6 +500,7 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 		SystemProxy:   cfg.Base.SystemProxy,
 		MixedPort:     cfg.Base.MixedPort,
 		TUNEnabled:    cfg.Base.TUN.Enabled,
+		TUNActive:     tunActive,
 		TUNAddress:    cfg.Base.TUN.Inet4Address,
 		FakeIPPool:    cfg.Base.TUN.FakeIPInet4Pool,
 		ActiveScene:   sceneID,
@@ -492,7 +536,11 @@ func (d *Daemon) SwitchGroup(ctx context.Context, groupTag, outboundTag string) 
 	d.mu.Unlock()
 	_ = config.SaveAppState(path, st)
 
-	_ = d.store.AddEvent("info", "switch", fmt.Sprintf("Switched %s -> %s (0ms seamless)", groupTag, outboundTag), "")
+	meta := ""
+	if caller := ipc.ClientFromContext(ctx); caller != "" {
+		meta = "by=" + caller
+	}
+	_ = d.store.AddEvent("info", "switch", fmt.Sprintf("Switched %s -> %s (0ms seamless)", groupTag, outboundTag), meta)
 	d.notify("switch")
 	return nil
 }
@@ -766,7 +814,11 @@ func (d *Daemon) ApplyConfig(ctx context.Context, req model.ApplyRequest) model.
 	if err == nil {
 		d.revision = rev
 	}
-	_ = d.store.AddEvent("info", "reload", fmt.Sprintf("Applied rev #%d (%s, scene=%s)", d.revision, strategy, sceneID), comment)
+	eventMeta := comment
+	if caller := ipc.ClientFromContext(ctx); caller != "" {
+		eventMeta = fmt.Sprintf("%s [by=%s]", comment, caller)
+	}
+	_ = d.store.AddEvent("info", "reload", fmt.Sprintf("Applied rev #%d (%s, scene=%s)", d.revision, strategy, sceneID), eventMeta)
 	d.notify("reload")
 
 	return model.ApplyResult{
@@ -1147,7 +1199,17 @@ func (d *Daemon) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, p)
 	})
 
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caller := ipc.SanitizeClientName(r.Header.Get(ipc.ClientHeader))
+		if caller == "" {
+			if ua := ipc.SanitizeClientName(r.UserAgent()); ua != "" {
+				caller = ua
+			} else {
+				caller = "api"
+			}
+		}
+		mux.ServeHTTP(w, r.WithContext(ipc.WithClient(r.Context(), caller)))
+	})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

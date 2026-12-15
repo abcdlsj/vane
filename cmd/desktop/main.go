@@ -404,7 +404,8 @@ func main() {
 				_, cli, _, _ := getBackend()
 				if cli != nil {
 					var res model.ApplyResult
-					if err := cli.Post(r.Context(), "/v1/tun", map[string]bool{"enabled": true}, &res); err == nil {
+					tctx := ipc.WithClient(r.Context(), "desktop-tun-service")
+					if err := cli.Post(tctx, "/v1/tun", map[string]bool{"enabled": true}, &res); err == nil {
 						tunRes = &res
 					} else {
 						tunRes = &model.ApplyResult{Error: err.Error()}
@@ -487,7 +488,8 @@ func main() {
 			// Cleanly turn off TUN before tearing down the privileged daemon.
 			if _, cli, _, isExt := getBackend(); isExt && cli != nil {
 				var res model.ApplyResult
-				_ = cli.Post(r.Context(), "/v1/tun", map[string]bool{"enabled": false}, &res)
+				tctx := ipc.WithClient(r.Context(), "desktop-tun-service")
+				_ = cli.Post(tctx, "/v1/tun", map[string]bool{"enabled": false}, &res)
 			}
 			if err := uninstallTUNService(r.Context()); err != nil {
 				code := http.StatusInternalServerError
@@ -781,15 +783,20 @@ func newIPCProxyHandler(cli *ipc.Client) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		caller := ipc.SanitizeClientName(r.Header.Get(ipc.ClientHeader))
+		if caller == "" {
+			caller = "desktop-proxy"
+		}
+		pctx := ipc.WithClient(r.Context(), caller)
 		var out json.RawMessage
 		var err error
 		switch r.Method {
 		case http.MethodGet:
-			err = cli.Get(r.Context(), r.URL.RequestURI(), &out)
+			err = cli.Get(pctx, r.URL.RequestURI(), &out)
 		case http.MethodPost:
-			err = cli.Post(r.Context(), r.URL.RequestURI(), json.RawMessage(body), &out)
+			err = cli.Post(pctx, r.URL.RequestURI(), json.RawMessage(body), &out)
 		case http.MethodPut:
-			err = cli.Put(r.Context(), r.URL.RequestURI(), json.RawMessage(body), &out)
+			err = cli.Put(pctx, r.URL.RequestURI(), json.RawMessage(body), &out)
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return

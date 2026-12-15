@@ -18,10 +18,21 @@ import type {
   ValidateResult,
 } from './types'
 
+function clientTag(): string {
+  if (typeof window !== 'undefined' && window.location.hash.startsWith('#/popover')) {
+    return 'desktop-popover'
+  }
+  return 'desktop-main'
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
-    headers: { 'Content-Type': 'application/json' },
     ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Vane-Client': clientTag(),
+      ...(init?.headers ?? {}),
+    },
   })
   const text = await res.text()
   if (!res.ok) {

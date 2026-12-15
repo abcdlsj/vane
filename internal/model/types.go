@@ -282,6 +282,7 @@ type TopologySnapshot struct {
 	SystemProxy   bool             `json:"system_proxy"`
 	MixedPort     int              `json:"mixed_port"`
 	TUNEnabled    bool             `json:"tun_enabled"`
+	TUNActive     bool             `json:"tun_active"`
 	TUNAddress    string           `json:"tun_address"`
 	FakeIPPool    string           `json:"fake_ip_pool"`
 	ActiveScene   string           `json:"active_scene"`

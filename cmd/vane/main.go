@@ -36,7 +36,7 @@ func main() {
 	root.PersistentFlags().StringVar(&endpoint, "socket", ipc.DefaultEndpoint(), "Daemon IPC endpoint (unix://... or tcp://...)")
 	root.PersistentFlags().BoolVar(&asJSON, "json", false, "Emit strict JSON output")
 
-	client := func() *ipc.Client { return ipc.NewClient(endpoint) }
+	client := func() *ipc.Client { return ipc.NewClient(endpoint).SetClientName("cli") }
 
 	// ── vane status ──
 	root.AddCommand(&cobra.Command{
@@ -50,8 +50,12 @@ func main() {
 			if asJSON {
 				return printJSON(snap)
 			}
-			fmt.Printf("Vane rev #%d  |  Scene: %s (%s)  |  Mode: %s  |  TUN: %v (%s)\n\n",
-				snap.Revision, snap.SceneName, snap.ActiveScene, snap.Mode, snap.TUNEnabled, snap.TUNAddress)
+			tunState := fmt.Sprintf("%v", snap.TUNEnabled)
+			if snap.TUNEnabled && !snap.TUNActive {
+				tunState = "true (INACTIVE)"
+			}
+			fmt.Printf("Vane rev #%d  |  Scene: %s (%s)  |  Mode: %s  |  TUN: %s (%s)\n\n",
+				snap.Revision, snap.SceneName, snap.ActiveScene, snap.Mode, tunState, snap.TUNAddress)
 			tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "GROUP\tTYPE\tSELECTED\tRTT\tHEALTH")
 			for _, g := range snap.Groups {

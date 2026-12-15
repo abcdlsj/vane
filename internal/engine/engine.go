@@ -41,6 +41,14 @@ type TailscaleObserver interface {
 	TailscaleRuntime() TailscaleRuntimeInfo
 }
 
+// ProcessHealthObserver is an optional Engine capability for checking whether
+// the underlying routing subprocess is currently alive and subscribing to
+// unexpected exits.
+type ProcessHealthObserver interface {
+	IsAlive() bool
+	SetOnUnexpectedExit(fn func(error))
+}
+
 // Engine abstracts the routing core (real sing-box or isolated test engine)
 // so desktop, daemon, CLI, and future mobile builds share one lifecycle API.
 type Engine interface {
@@ -581,9 +589,11 @@ type SingBoxEngine struct {
 	binPath       string
 	workDir       string
 	clashAddr     string
-	cmd           *exec.Cmd
-	adoptedPID    int
-	runningBinSHA string
+	cmd              *exec.Cmd
+	adoptedPID       int
+	procAlive        bool
+	onUnexpectedExit func(error)
+	runningBinSHA    string
 	runningCfgSHA string
 	logFile       io.Closer
 	procDone      chan error
@@ -615,6 +625,27 @@ func NewSingBoxEngine(binPath, workDir string) *SingBoxEngine {
 func (s *SingBoxEngine) Mode() model.EngineMode { return model.ModeSingBox }
 func (s *SingBoxEngine) BinPath() string        { return s.binPath }
 
+func (s *SingBoxEngine) IsAlive() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if !s.procAlive {
+		return false
+	}
+	if s.cmd != nil && s.cmd.Process != nil {
+		return isProcessAlive(s.cmd.Process.Pid)
+	}
+	if s.adoptedPID > 1 {
+		return isProcessAlive(s.adoptedPID)
+	}
+	return false
+}
+
+func (s *SingBoxEngine) SetOnUnexpectedExit(fn func(error)) {
+	s.mu.Lock()
+	s.onUnexpectedExit = fn
+	s.mu.Unlock()
+}
+
 var (
 	reTailscaleAuthURL = regexp.MustCompile(`https?://[^\s"'<>]+(?:login\.tailscale\.com/[^\s"'<>]+|/register/[^\s"'<>]+)`)
 	reTailscaleIP      = regexp.MustCompile(`\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b`)
@@ -624,7 +655,7 @@ func (s *SingBoxEngine) TailscaleRuntime() TailscaleRuntimeInfo {
 	s.mu.RLock()
 	tsCfg := s.cfg.Base.Tailscale
 	workDir := s.workDir
-	running := s.cmd != nil
+	running := s.procAlive
 	s.mu.RUnlock()
 
 	if !tsCfg.Enabled {
@@ -840,6 +871,7 @@ func (s *SingBoxEngine) probeClashAddr(ctx context.Context, clashAddr string) bo
 func (s *SingBoxEngine) DetachForHandoff() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.procAlive = false
 	if s.stopCh != nil {
 		close(s.stopCh)
 		s.stopCh = nil
@@ -868,11 +900,13 @@ func (s *SingBoxEngine) DetachForHandoff() error {
 	}
 	s.cmd = nil
 	s.adoptedPID = 0
+	s.procAlive = false
 	s.procDone = nil
 	return nil
 }
 
 func (s *SingBoxEngine) stopLocked(preserveTUNDNS bool) {
+	s.procAlive = false
 	if s.stopCh != nil {
 		close(s.stopCh)
 		s.stopCh = nil
@@ -1039,6 +1073,7 @@ func (s *SingBoxEngine) spawnLocked(ctx context.Context, cfg model.VaneConfig, c
 func (s *SingBoxEngine) finishStartLocked(cfg model.VaneConfig, clashAddr string, dhcpDNS *capturedDHCPDNS) {
 	s.cfg = cfg
 	s.clashAddr = clashAddr
+	s.procAlive = true
 	if dhcpDNS != nil {
 		applyTUNDNS(dhcpDNS)
 	}
@@ -1078,18 +1113,28 @@ func (s *SingBoxEngine) finishStartLocked(cfg model.VaneConfig, clashAddr string
 
 	stopCh := make(chan struct{})
 	s.stopCh = stopCh
-	if cfg.Base.TUN.Enabled && s.procDone != nil {
-		// Fail-open crash guard: if sing-box dies unexpectedly while TUN is
-		// active, restore macOS system DNS immediately so the host never
-		// enters a DNS blackhole.
+	if s.procDone != nil {
+		// Fail-open crash guard: if sing-box dies unexpectedly, mark the
+		// engine unhealthy, restore macOS system DNS when TUN was active so
+		// the host never enters a DNS blackhole, and notify the daemon.
 		done := s.procDone
 		workDir := s.workDir
+		tunEnabled := cfg.Base.TUN.Enabled
 		tunCIDR := cfg.Base.TUN.Inet4Address
 		go func() {
 			select {
 			case <-stopCh:
-			case <-done:
-				healOrphanTUNDNS(workDir, tunCIDR)
+			case exitErr := <-done:
+				s.mu.Lock()
+				s.procAlive = false
+				onCrash := s.onUnexpectedExit
+				s.mu.Unlock()
+				if tunEnabled {
+					healOrphanTUNDNS(workDir, tunCIDR)
+				}
+				if onCrash != nil {
+					onCrash(exitErr)
+				}
 			}
 		}()
 	}

@@ -124,6 +124,7 @@ export interface TopologySnapshot {
   system_proxy: boolean
   mixed_port: number
   tun_enabled: boolean
+  tun_active: boolean
   tun_address: string
   fake_ip_pool: string
   active_scene: string

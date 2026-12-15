@@ -68,7 +68,6 @@ type Daemon struct {
 
 func New(opts Options) (*Daemon, error) {
 	var ephemeralDir string
-	useDefaultDir := false
 	if opts.Demo {
 		dir, err := os.MkdirTemp("", "vane-demo-*")
 		if err != nil {
@@ -82,13 +81,12 @@ func New(opts Options) (*Daemon, error) {
 			return nil, err
 		}
 		opts.DataDir = dir
-		useDefaultDir = true
 	}
 	if err := os.MkdirAll(opts.DataDir, 0o755); err != nil {
 		return nil, err
 	}
-	if useDefaultDir {
-		if legacyDir, err := config.LegacyDataDir(); err == nil {
+	if !opts.Demo {
+		if legacyDir := config.LegacyDataDirFor(opts.DataDir); legacyDir != "" {
 			config.MigrateLegacyDataDir(legacyDir, opts.DataDir)
 		}
 	}

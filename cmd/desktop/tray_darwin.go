@@ -10,18 +10,62 @@ package main
 #import <stdlib.h>
 #import <math.h>
 
+static NSStatusBarButton *vaneFindStatusBarButton(NSView *view) {
+	if (!view) return nil;
+	if ([view isKindOfClass:[NSStatusBarButton class]]) {
+		return (NSStatusBarButton *)view;
+	}
+	for (NSView *sub in [view subviews]) {
+		NSStatusBarButton *found = vaneFindStatusBarButton(sub);
+		if (found) return found;
+	}
+	return nil;
+}
+
+static BOOL vaneAppearanceIsDark(NSAppearance *appearance) {
+	if (!appearance) return NO;
+	NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames:@[
+		NSAppearanceNameAqua,
+		NSAppearanceNameDarkAqua,
+		NSAppearanceNameVibrantLight,
+		NSAppearanceNameVibrantDark,
+	]];
+	return [match isEqualToString:NSAppearanceNameDarkAqua] ||
+		[match isEqualToString:NSAppearanceNameVibrantDark];
+}
+
+// Inspects the live NSStatusBarButton's effectiveAppearance (which tracks the
+// actual menu bar background — including black fullscreen menu bars and dark
+// wallpapers even while system appearance is Light Mode), falling back to NSApp.
 static BOOL vaneIsDarkAppearance(int darkOverride) {
 	if (darkOverride == 1) return YES;
 	if (darkOverride == 0) return NO;
-	if (NSApp) {
-		NSAppearance *app = [NSApp effectiveAppearance];
-		NSAppearanceName match = [app bestMatchFromAppearancesWithNames:@[
-			NSAppearanceNameAqua,
-			NSAppearanceNameDarkAqua,
-		]];
-		if ([match isEqualToString:NSAppearanceNameDarkAqua]) {
-			return YES;
+
+	__block BOOL hasButtonAppearance = NO;
+	__block BOOL buttonIsDark = NO;
+	void (^queryButton)(void) = ^{
+		if (!NSApp) return;
+		for (NSWindow *win in [NSApp windows]) {
+			NSStatusBarButton *btn = vaneFindStatusBarButton([win contentView]);
+			if (!btn) continue;
+			NSAppearance *app = [btn effectiveAppearance];
+			if (app) {
+				hasButtonAppearance = YES;
+				buttonIsDark = vaneAppearanceIsDark(app);
+				return;
+			}
 		}
+	};
+	if ([NSThread isMainThread]) {
+		queryButton();
+	} else if (NSApp) {
+		dispatch_sync(dispatch_get_main_queue(), queryButton);
+	}
+	if (hasButtonAppearance) {
+		return buttonIsDark;
+	}
+	if (NSApp) {
+		return vaneAppearanceIsDark([NSApp effectiveAppearance]);
 	}
 	NSString *style = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"];
 	return style && [style caseInsensitiveCompare:@"Dark"] == NSOrderedSame;
@@ -408,18 +452,6 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 		if (outLen) *outLen = (int)len;
 		return buf;
 	}
-}
-
-static NSStatusBarButton *vaneFindStatusBarButton(NSView *view) {
-	if (!view) return nil;
-	if ([view isKindOfClass:[NSStatusBarButton class]]) {
-		return (NSStatusBarButton *)view;
-	}
-	for (NSView *sub in [view subviews]) {
-		NSStatusBarButton *found = vaneFindStatusBarButton(sub);
-		if (found) return found;
-	}
-	return nil;
 }
 
 // Wails v3's systemTraySetIcon forces [image setSize:NSMakeSize(thickness, thickness)] (square 22x22pt),

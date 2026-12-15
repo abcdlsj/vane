@@ -127,6 +127,49 @@ func TestLegacyMigrationSeedsAppJSON(t *testing.T) {
 	}
 }
 
+func TestExplicitDataDirMigratesLegacyConfig(t *testing.T) {
+	fakeHome := t.TempDir()
+	newDir := filepath.Join(fakeHome, ".config", "vane")
+	legacyDir := config.LegacyDataDirFor(newDir)
+	if legacyDir == "" {
+		t.Fatalf("expected non-empty LegacyDataDirFor(%q)", newDir)
+	}
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatalf("mkdir legacyDir: %v", err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.Base.MixedPort = 19999
+	raw, err := config.MarshalYAML(cfg)
+	if err != nil {
+		t.Fatalf("marshal yaml: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "config.yaml"), []byte(raw), 0o600); err != nil {
+		t.Fatalf("write legacy config: %v", err)
+	}
+	if err := config.SaveAppState(config.AppStatePath(legacyDir), config.AppState{
+		Theme:    "dark",
+		Language: "zh",
+		MenuBar:  "speed",
+	}); err != nil {
+		t.Fatalf("write legacy app.json: %v", err)
+	}
+
+	// Simulate LaunchDaemon passing --data-dir <home>/.config/vane explicitly.
+	d, err := New(Options{DataDir: newDir, Isolated: true})
+	if err != nil {
+		t.Fatalf("new daemon with explicit --data-dir: %v", err)
+	}
+	defer d.Stop()
+
+	if d.cfg.Base.MixedPort != 19999 {
+		t.Fatalf("expected migrated mixed_port=19999, got %d", d.cfg.Base.MixedPort)
+	}
+	gotPrefs := d.GetPreferences()
+	if gotPrefs.Theme != "dark" || gotPrefs.Language != "zh" || gotPrefs.MenuBar != "speed" {
+		t.Fatalf("expected migrated app.json prefs dark/zh/speed, got %+v", gotPrefs)
+	}
+}
+
 func selectedForGroup(snap model.TopologySnapshot, tag string) string {
 	for _, g := range snap.Groups {
 		if g.Tag == tag {

@@ -314,6 +314,18 @@ export const SettingsModal: React.FC<Props> = ({
                       <button
                         type="button"
                         disabled={tunSvcBusy !== null}
+                        onClick={() => void handleInstallTUNService()}
+                        className="text-[11px] text-[var(--fg-3)] hover:text-[var(--fg)] underline underline-offset-2 cursor-pointer disabled:opacity-50"
+                      >
+                        {tunSvcBusy === 'install'
+                          ? t(lang, 'tunServiceReinstalling')
+                          : t(lang, 'tunServiceReinstall')}
+                      </button>
+                    )}
+                    {tunSvc.installed && (
+                      <button
+                        type="button"
+                        disabled={tunSvcBusy !== null}
                         onClick={() => void handleUninstallTUNService()}
                         className="text-[11px] text-[var(--fg-3)] hover:text-[var(--fg)] underline underline-offset-2 cursor-pointer disabled:opacity-50"
                       >

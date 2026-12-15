@@ -41,6 +41,29 @@ func LegacyDataDir() (string, error) {
 	return filepath.Join(dir, "Vane"), nil
 }
 
+// LegacyDataDirFor derives the matching legacy config directory for a given
+// dataDir. When dataDir is "<home>/.config/vane" (including when passed
+// explicitly via `--data-dir` to a root LaunchDaemon whose own HOME is
+// /var/root), it resolves "<home>/Library/Application Support/Vane" on macOS
+// directly from dataDir so root daemons still migrate the real user's config.
+func LegacyDataDirFor(dataDir string) string {
+	clean := filepath.Clean(dataDir)
+	parent := filepath.Dir(clean)
+	if filepath.Base(clean) == "vane" && filepath.Base(parent) == ".config" {
+		home := filepath.Dir(parent)
+		if runtime.GOOS == "darwin" {
+			return filepath.Join(home, "Library", "Application Support", "Vane")
+		}
+		return filepath.Join(home, ".config", "Vane")
+	}
+	if def, err := DefaultDataDir(); err == nil && filepath.Clean(def) == clean {
+		if leg, err := LegacyDataDir(); err == nil {
+			return leg
+		}
+	}
+	return ""
+}
+
 // StateDir returns the disposable runtime/history directory under dataDir
 // so user-editable config files (config.yaml, app.json) stay clean at root.
 func StateDir(dataDir string) string {
@@ -195,6 +218,14 @@ func MigrateLegacyDataDir(legacyDir, dataDir string) {
 	}
 	if raw, err := os.ReadFile(srcCfg); err == nil {
 		_ = WriteFileAtomicMatchingDirOwner(dstCfg, raw, 0o600)
+	}
+	// Carry over app.json if already created in legacyDir.
+	srcApp := AppStatePath(legacyDir)
+	dstApp := AppStatePath(dataDir)
+	if _, err := os.Stat(dstApp); os.IsNotExist(err) {
+		if raw, err := os.ReadFile(srcApp); err == nil {
+			_ = WriteFileAtomicMatchingDirOwner(dstApp, raw, 0o644)
+		}
 	}
 	// Carry over SQLite history/events/prefs if present.
 	dstDB := filepath.Join(StateDir(dataDir), "vane.db")

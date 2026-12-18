@@ -5,6 +5,21 @@ uses the `## [x.y.z]` block below as the GitHub Release body. Keep the first
 ~500 characters user-facing and self-contained — that is what the update prompt
 shows.
 
+## [0.1.1] - 2026-12-19
+
+Fixes macOS menubar popover visibility over native fullscreen Spaces and stale-Space window recovery, adds built-in Tailscale mesh and MagicDNS support across desktop and iOS, moves default config to `~/.config/vane`, and hardens TUN/DNS stability and dark menu bar icon contrast.
+
+### Added
+- Built-in `sing-box` Tailscale endpoint, MagicDNS resolution, and dedicated mesh UI across macOS desktop and iOS.
+- Unified `~/.config/vane` config directory with clean `app.json` + `state/` layout and explicit `--data-dir` migration.
+- Reinstall TUN button in desktop UI with live TUN health verification and forced cleanup of stale processes.
+
+### Fixed
+- Menubar popover now uses a non-activating floating `NSPanel` so it appears directly over native macOS fullscreen Spaces without switching Spaces, and self-heals off-screen or stale-Space windows on activation.
+- TUN & DNS reliability: flush macOS `mDNSResponder` cache on TUN start/reload/restore, set FakeIP TTL to 1s, fail-open DNS heal on startup crash, reap orphan `sing-box` processes, and auto-reclaim TUN on peer exit.
+- Dark menu bar icon contrast and colored TUN/Proxy tray icon rendering (`NSImage` template flag).
+- Topology canvas hover/selection visual clash and gap flicker; avoid `rule_set` crash loops on placeholder nodes.
+
 ## [0.1.0] - 2026-12-15
 
 First public build of Vane: an observable sing-box routing console and CLI for

@@ -74,9 +74,13 @@ if [[ -z "${SING_BOX_BIN}" || ! -x "${SING_BOX_BIN}" ]]; then
   SING_BOX_BIN="$(command -v sing-box || true)"
 fi
 if [[ -n "${SING_BOX_BIN}" && -x "${SING_BOX_BIN}" ]]; then
+  LIPO_ARCH="${ARCH}"
+  if [[ "${ARCH}" == "amd64" ]]; then
+    LIPO_ARCH="x86_64"
+  fi
   SING_ARCHS="$(lipo -archs "${SING_BOX_BIN}" 2>/dev/null || true)"
-  if [[ -n "${SING_ARCHS}" && "${SING_ARCHS}" != *"${ARCH}"* ]]; then
-    echo "==> Warning: ${SING_BOX_BIN} is ${SING_ARCHS}, not ${ARCH}; not bundling it." >&2
+  if [[ -n "${SING_ARCHS}" && " ${SING_ARCHS} " != *" ${LIPO_ARCH} "* ]]; then
+    echo "==> Warning: ${SING_BOX_BIN} is ${SING_ARCHS}, not ${LIPO_ARCH}; not bundling it." >&2
   else
     echo "==> Bundling sing-box from ${SING_BOX_BIN}..."
     cp "${SING_BOX_BIN}" "${APP_BUNDLE}/Contents/Resources/sing-box"

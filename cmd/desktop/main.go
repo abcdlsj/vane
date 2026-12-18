@@ -668,9 +668,10 @@ func main() {
 		URL:             "/#/popover",
 		Mac: application.MacWindow{
 			WindowLevel: application.MacWindowLevelPopUpMenu,
+			// Deliberately omit Stationary: combining Stationary + CanJoinAllSpaces on an
+			// ordered-out window causes SkyLight to pin its CGWindowID to a stale Space.
 			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces |
 				application.MacWindowCollectionBehaviorFullScreenAuxiliary |
-				application.MacWindowCollectionBehaviorStationary |
 				application.MacWindowCollectionBehaviorIgnoresCycle,
 		},
 		Windows: application.WindowsWindow{

@@ -63,6 +63,22 @@ func TestTrafficLightAlignment(t *testing.T) {
 	}
 }
 
+func TestWindowOffscreenRecovery(t *testing.T) {
+	var res offscreenRecoveryProbeResult
+	runOnMainThread(func() {
+		res = probeOffscreenRecovery()
+	})
+	if !res.healed {
+		t.Fatal("expected off-screen dimmed window to trigger self-heal")
+	}
+	if !res.onScreenAfter {
+		t.Fatal("expected healed window to intersect a visible screen frame")
+	}
+	if math.Abs(res.alphaAfter-1.0) > 0.01 {
+		t.Fatalf("expected healed window alpha=1.0, got %.2f", res.alphaAfter)
+	}
+}
+
 func TestRenderMenuBarIconPNG(t *testing.T) {
 	cases := []struct {
 		name      string

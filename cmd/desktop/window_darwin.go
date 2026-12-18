@@ -269,6 +269,95 @@ static void vaneActivateApp(void) {
 #pragma clang diagnostic pop
 }
 
+static NSScreen *vanePreferredScreen(void) {
+	NSArray<NSScreen *> *screens = [NSScreen screens];
+	if (screens.count == 0) {
+		return [NSScreen mainScreen];
+	}
+	NSPoint mouse = [NSEvent mouseLocation];
+	for (NSScreen *screen in screens) {
+		if (NSPointInRect(mouse, screen.frame)) {
+			return screen;
+		}
+	}
+	NSScreen *main = [NSScreen mainScreen];
+	return main ? main : screens.firstObject;
+}
+
+static BOOL vaneWindowHasVisibleIntersection(NSWindow *window) {
+	NSRect frame = [window frame];
+	if (frame.size.width < 100.0 || frame.size.height < 80.0) {
+		return NO;
+	}
+	for (NSScreen *screen in [NSScreen screens]) {
+		NSRect inter = NSIntersectionRect(frame, screen.visibleFrame);
+		if (inter.size.width >= 80.0 && inter.size.height >= 40.0) {
+			return YES;
+		}
+	}
+	return NO;
+}
+
+// Self-heals windows whose coordinates drifted off-screen after display sleep/disconnect
+// or whose alpha was left dimmed by an interrupted hide/show transition.
+static int vaneEnsureWindowOnScreen(NSWindow *window) {
+	if (!window) {
+		return 0;
+	}
+	int healed = 0;
+	if ([window alphaValue] < 0.99) {
+		[window setAlphaValue:1.0];
+		healed = 1;
+	}
+	if (([window styleMask] & NSWindowStyleMaskFullScreen) != 0) {
+		return healed;
+	}
+	if (vaneWindowHasVisibleIntersection(window)) {
+		return healed;
+	}
+	NSScreen *target = vanePreferredScreen();
+	if (!target) {
+		return healed;
+	}
+	NSRect vis = target.visibleFrame;
+	NSRect frame = [window frame];
+	if (frame.size.width < 400.0) {
+		frame.size.width = 1180.0;
+	}
+	if (frame.size.height < 300.0) {
+		frame.size.height = 760.0;
+	}
+	if (frame.size.width > vis.size.width) {
+		frame.size.width = vis.size.width;
+	}
+	if (frame.size.height > vis.size.height) {
+		frame.size.height = vis.size.height;
+	}
+	frame.origin.x = floor(vis.origin.x + (vis.size.width - frame.size.width) / 2.0);
+	frame.origin.y = floor(vis.origin.y + (vis.size.height - frame.size.height) / 2.0);
+	[window setFrame:frame display:YES animate:NO];
+	return 1;
+}
+
+// Forces SkyLight to detach a CGWindowID pinned to a stale Space after long uptime,
+// sleep/wake, or Mission Control churn by briefly cycling CanJoinAllSpaces.
+static int vaneRebindWindowToActiveSpaceIfNeeded(NSWindow *window) {
+	if (!window || ([window styleMask] & NSWindowStyleMaskFullScreen) != 0) {
+		return 0;
+	}
+	if ([window isOnActiveSpace]) {
+		return 0;
+	}
+	NSWindowCollectionBehavior orig = [window collectionBehavior];
+	NSWindowCollectionBehavior join = (orig & ~NSWindowCollectionBehaviorMoveToActiveSpace) | NSWindowCollectionBehaviorCanJoinAllSpaces;
+	[window setCollectionBehavior:join];
+	[window orderOut:nil];
+	[window makeKeyAndOrderFront:nil];
+	[window orderFrontRegardless];
+	[window setCollectionBehavior:orig];
+	return 1;
+}
+
 static int vaneActivateWindow(void *nsWindowPtr) {
 	if (!nsWindowPtr || ![NSThread isMainThread]) {
 		return 0;
@@ -279,12 +368,14 @@ static int vaneActivateWindow(void *nsWindowPtr) {
 		if ([window isMiniaturized]) {
 			[window deminiaturize:nil];
 		}
-		if ([window isVisible] && [NSApp isActive] && [window isKeyWindow] && [window isOnActiveSpace]) {
+		int healed = vaneEnsureWindowOnScreen(window);
+		if (!healed && [window isVisible] && [NSApp isActive] && [window isKeyWindow] && [window isOnActiveSpace]) {
 			return 0;
 		}
 		vaneActivateApp();
 		[window orderFrontRegardless];
 		[window makeKeyAndOrderFront:nil];
+		vaneRebindWindowToActiveSpaceIfNeeded(window);
 		return 1;
 	}
 }
@@ -295,13 +386,33 @@ static int vaneActivateWindowIfVisible(void *nsWindowPtr) {
 	}
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)nsWindowPtr;
-		if (![window isVisible] || ([NSApp isActive] && [window isKeyWindow] && [window isOnActiveSpace])) {
+		if (![window isVisible]) {
+			return 0;
+		}
+		int healed = vaneEnsureWindowOnScreen(window);
+		if (!healed && [NSApp isActive] && [window isKeyWindow] && [window isOnActiveSpace]) {
 			return 0;
 		}
 		vaneActivateApp();
 		[window orderFrontRegardless];
 		[window makeKeyAndOrderFront:nil];
+		vaneRebindWindowToActiveSpaceIfNeeded(window);
 		return 1;
+	}
+}
+
+static void vaneProbeOffscreenRecovery(int *healedOut, int *onScreenAfterOut, double *alphaAfterOut) {
+	@autoreleasepool {
+		NSWindow *w = [[NSWindow alloc]
+			initWithContentRect:NSMakeRect(-20000, -20000, 1180, 760)
+			styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable)
+			backing:NSBackingStoreBuffered
+			defer:NO];
+		[w setAlphaValue:0.0];
+		*healedOut = vaneEnsureWindowOnScreen(w);
+		*onScreenAfterOut = vaneWindowHasVisibleIntersection(w) ? 1 : 0;
+		*alphaAfterOut = (double)[w alphaValue];
+		[w release];
 	}
 }
 
@@ -448,5 +559,22 @@ func probeTrafficLightAlignment() trafficLightProbeResult {
 		containerTopGap:    float64(g),
 		afterResizeCenterY: float64(rcy),
 		aligned:            ok != 0,
+	}
+}
+
+type offscreenRecoveryProbeResult struct {
+	healed        bool
+	onScreenAfter bool
+	alphaAfter    float64
+}
+
+func probeOffscreenRecovery() offscreenRecoveryProbeResult {
+	var healed, onScreen C.int
+	var alpha C.double
+	C.vaneProbeOffscreenRecovery(&healed, &onScreen, &alpha)
+	return offscreenRecoveryProbeResult{
+		healed:        healed != 0,
+		onScreenAfter: onScreen != 0,
+		alphaAfter:    float64(alpha),
 	}
 }

@@ -5,6 +5,13 @@ uses the `## [x.y.z]` block below as the GitHub Release body. Keep the first
 ~500 characters user-facing and self-contained — that is what the update prompt
 shows.
 
+## [0.1.2] - 2026-12-19
+
+Fixes Intel (`x64`) macOS release packaging so the bundled `sing-box` runtime is properly included inside `Vane.app/Contents/Resources/sing-box`.
+
+### Fixed
+- Map Go `amd64` to Mach-O `x86_64` when validating `lipo -archs` in `scripts/build-macos-app.sh`, fixing a packaging issue where Intel macOS builds skipped bundling `sing-box`.
+
 ## [0.1.1] - 2026-12-19
 
 Fixes macOS menubar popover visibility over native fullscreen Spaces and stale-Space window recovery, adds built-in Tailscale mesh and MagicDNS support across desktop and iOS, moves default config to `~/.config/vane`, and hardens TUN/DNS stability and dark menu bar icon contrast.

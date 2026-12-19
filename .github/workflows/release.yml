@@ -213,7 +213,7 @@ jobs:
             desc "Calm, observable network routing console powered by sing-box"
             homepage "https://github.com/abcdlsj/vane"
 
-            depends_on macos: ">= :ventura"
+            depends_on macos: :ventura
 
             app "Vane.app"
 

@@ -146,3 +146,57 @@ func TestDaemonIPCTransactionalApplyAndAutoRollback(t *testing.T) {
 		t.Fatalf("prefs mismatch: got %+v want %+v", gotPrefs, wantPrefs)
 	}
 }
+
+func TestReconcileSceneForNetwork(t *testing.T) {
+	dir := t.TempDir()
+	d, err := New(Options{
+		DataDir: dir,
+		Demo:    true,
+	})
+	if err != nil {
+		t.Fatalf("New daemon: %v", err)
+	}
+	ctx := context.Background()
+	if err := d.Start(ctx); err != nil {
+		t.Fatalf("Start daemon: %v", err)
+	}
+	defer d.Stop()
+
+	// Ensure we start in home scene.
+	if _, err := d.SetScene(ctx, "home"); err != nil {
+		t.Fatalf("SetScene home: %v", err)
+	}
+	if got := d.Snapshot().ActiveScene; got != "home" {
+		t.Fatalf("expected initial scene home, got %q", got)
+	}
+
+	// Office Ethernet interface appears -> auto-switch to office.
+	officeIfaces := []model.InterfaceInfo{
+		{Name: "en8", Kind: "ethernet", Status: "up", IPv4: "10.23.32.21", Primary: true},
+	}
+	if !d.reconcileSceneForNetwork(ctx, officeIfaces, nil) {
+		t.Fatal("expected reconcileSceneForNetwork to switch home -> office")
+	}
+	if got := d.Snapshot().ActiveScene; got != "office" {
+		t.Fatalf("expected active scene office, got %q", got)
+	}
+
+	// Immediate flap back to Wi-Fi is throttled by MinReloadSec.
+	homeIfaces := []model.InterfaceInfo{
+		{Name: "en0", Kind: "wifi", Status: "up", IPv4: "192.168.1.20", Primary: true},
+	}
+	if d.reconcileSceneForNetwork(ctx, homeIfaces, nil) {
+		t.Fatal("expected immediate scene switch to be throttled by MinReloadSec")
+	}
+
+	// Once cooldown elapses, moving back to Home Wi-Fi switches back to home.
+	d.mu.Lock()
+	d.lastSceneAutoSwitch = time.Time{}
+	d.mu.Unlock()
+	if !d.reconcileSceneForNetwork(ctx, homeIfaces, nil) {
+		t.Fatal("expected reconcileSceneForNetwork to switch office -> home after cooldown")
+	}
+	if got := d.Snapshot().ActiveScene; got != "home" {
+		t.Fatalf("expected active scene home, got %q", got)
+	}
+}

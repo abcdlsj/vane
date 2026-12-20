@@ -690,6 +690,7 @@ func main() {
 		popWin.Hide()
 		e.Cancel()
 	})
+	attachNativeWebViewConfig(app, popWin)
 
 	tr := app.SystemTray.New()
 	if runtime.GOOS == "darwin" {

@@ -63,8 +63,9 @@ type Daemon struct {
 	binarySHA256     string
 	singBoxPath      string
 	singBoxSHA256    string
-	signingAuthority string
-	lastTUNReclaim   time.Time
+	signingAuthority    string
+	lastTUNReclaim      time.Time
+	lastSceneAutoSwitch time.Time
 }
 
 func New(opts Options) (*Daemon, error) {
@@ -229,8 +230,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	if cfg.Base.AutoHeal.WatchInterfaces {
 		debounce := time.Duration(max(1000, cfg.Base.AutoHeal.DebounceMs)) * time.Millisecond
 		go netwatch.Watch(runCtx, debounce, func(prev, curr string) {
-			_ = d.store.AddEvent("info", "interface", fmt.Sprintf("Primary interface changed: %s -> %s", prev, curr), "")
-			d.notify("interface")
+			d.handleInterfaceChanged(runCtx, prev, curr)
 		})
 		if !d.opts.Demo && d.eng.Mode() == model.ModeSingBox {
 			go netwatch.WatchTUNPeers(runCtx, debounce, func() string {
@@ -287,6 +287,65 @@ func (d *Daemon) notify(kind string) {
 	if d.opts.OnChange != nil {
 		d.opts.OnChange(kind)
 	}
+}
+
+func (d *Daemon) handleInterfaceChanged(ctx context.Context, prev, curr string) {
+	_ = d.store.AddEvent("info", "interface", fmt.Sprintf("Primary interface changed: %s -> %s", prev, curr), "")
+	if !d.opts.Demo {
+		d.mu.RLock()
+		excludes := d.cfg.Base.TUN.ExcludeAddress
+		d.mu.RUnlock()
+		ifaces, tunnels := netwatch.Observe(excludes)
+		d.reconcileSceneForNetwork(ctx, ifaces, tunnels)
+	}
+	d.notify("interface")
+}
+
+// reconcileSceneForNetwork re-evaluates scene matching after a network interface
+// transition (e.g. moving between Home Wi-Fi and Office Ethernet) and switches
+// scenes automatically with MinReloadSec throttling.
+func (d *Daemon) reconcileSceneForNetwork(ctx context.Context, ifaces []model.InterfaceInfo, tunnels []model.CoexistTunnel) bool {
+	d.mu.RLock()
+	cfg := d.cfg
+	raw := d.rawYAML
+	currScene := d.activeScene
+	lastSwitch := d.lastSceneAutoSwitch
+	d.mu.RUnlock()
+
+	if len(cfg.Scenes) <= 1 {
+		return false
+	}
+	matched := netwatch.MatchScene(cfg.Scenes, ifaces, tunnels)
+	if matched.ID == "" || matched.ID == currScene {
+		return false
+	}
+
+	minInterval := time.Duration(max(5, cfg.Base.AutoHeal.MinReloadSec)) * time.Second
+	if !lastSwitch.IsZero() && time.Since(lastSwitch) < minInterval {
+		return false
+	}
+
+	d.mu.Lock()
+	if d.activeScene == matched.ID {
+		d.mu.Unlock()
+		return false
+	}
+	d.lastSceneAutoSwitch = time.Now()
+	d.mu.Unlock()
+
+	res := d.ApplyConfig(ctx, model.ApplyRequest{
+		YAML:    raw,
+		SceneID: matched.ID,
+		Comment: fmt.Sprintf("Auto-switch scene: %s -> %s", currScene, matched.ID),
+	})
+	if res.Applied {
+		_ = d.store.AddEvent("info", "scene",
+			fmt.Sprintf("Auto-switched scene %s -> %s after network change", currScene, matched.ID), "")
+		return true
+	}
+	_ = d.store.AddEvent("warn", "scene",
+		fmt.Sprintf("Auto-switch scene %s -> %s failed: %s", currScene, matched.ID, res.Error), "")
+	return false
 }
 
 func (d *Daemon) handleTUNPeersChanged(ctx context.Context, prev, curr []string) {

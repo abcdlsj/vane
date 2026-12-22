@@ -96,8 +96,8 @@ func TestRenderMenuBarIconPNG(t *testing.T) {
 		{"proxy-icon", true, false, trayModeIcon, "", "", false, 40, 40, 44},
 		{"tun-icon", false, true, trayModeIcon, "", "", false, 40, 40, 44},
 		{"both-icon", true, true, trayModeIcon, "", "", false, 40, 40, 44},
-		{"both-speed-idle", true, true, trayModeSpeed, "0B", "0B", false, 72, 96, 44},
-		{"both-speed", true, true, trayModeSpeed, "420K", "5.8M", false, 92, 120, 44},
+		{"both-speed-idle", true, true, trayModeSpeed, "0B", "0B", false, 110, 118, 44},
+		{"both-speed", true, true, trayModeSpeed, "420K", "5.8M", false, 110, 118, 44},
 		{"proxy-latency", true, false, trayModeLatency, "HK", "42", false, 120, 170, 44},
 		{"tun-latency-3d", false, true, trayModeLatency, "JP", "128", false, 120, 170, 44},
 		{"latency-noregion", true, false, trayModeLatency, "", "56", false, 96, 140, 44},
@@ -130,6 +130,30 @@ func TestRenderMenuBarIconPNG(t *testing.T) {
 				darkRaw, _ = renderMenuBarIconPNGWithAppearance(trayTemplateIcon, tc.proxy, tc.tun, tc.mode, tc.primary, tc.secondary, 1)
 			})
 			_ = os.WriteFile(dir+"/dark-"+tc.name+".png", darkRaw, 0o644)
+		}
+	}
+}
+
+func TestSpeedTrayIconWidthIsConstant(t *testing.T) {
+	samples := [][2]string{
+		{"0B", "0B"}, {"999B", "12B"}, {"1.0K", "88.8K"}, {"420K", "5.8M"},
+		{"999K", "999M"}, {"1.2G", "99.9G"}, {"111", "111B"},
+	}
+	width := -1
+	for _, s := range samples {
+		var raw []byte
+		runOnMainThread(func() {
+			raw, _ = renderMenuBarIconPNGWithAppearance(trayTemplateIcon, true, true, trayModeSpeed, s[0], s[1], 0)
+		})
+		img, err := png.Decode(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("%v: decode PNG: %v", s, err)
+		}
+		w := img.Bounds().Dx()
+		if width == -1 {
+			width = w
+		} else if w != width {
+			t.Fatalf("%v: speed icon width %d differs from %d; status item would jump", s, w, width)
 		}
 	}
 }

@@ -298,13 +298,23 @@ static unsigned char *vaneRenderMenuBarIconPNG(
 			vaneSplitSpeedToken(primaryStr, &upNum, &upUnit);
 			vaneSplitSpeedToken(secondaryStr, &downNum, &downUnit);
 
+			// Reserve slots for the widest token fmtCompactRate can emit ("888"/"88.8" + widest
+			// unit) so the canvas, and therefore the status item, keeps a constant width. A
+			// width that jumps with traffic makes macOS re-layout the menu bar every tick and,
+			// on crowded notched displays, hide the item whenever it no longer fits.
 			CGFloat upNumW = ceil([upNum sizeWithAttributes:upNumAttrs].width);
 			CGFloat downNumW = ceil([downNum sizeWithAttributes:downNumAttrs].width);
-			speedNumSlotW = fmax(upNumW, downNumW);
+			CGFloat numRefW = fmax(ceil([@"888" sizeWithAttributes:downNumAttrs].width),
+			                       ceil([@"88.8" sizeWithAttributes:downNumAttrs].width));
+			speedNumSlotW = fmax(numRefW, fmax(upNumW, downNumW));
 
 			CGFloat upUnitW = [upUnit length] > 0 ? ceil([upUnit sizeWithAttributes:upUnitAttrs].width) : 0.0;
 			CGFloat downUnitW = [downUnit length] > 0 ? ceil([downUnit sizeWithAttributes:downUnitAttrs].width) : 0.0;
-			speedUnitSlotW = fmax(upUnitW, downUnitW);
+			CGFloat unitRefW = 0.0;
+			for (NSString *u in @[ @"B", @"K", @"M", @"G" ]) {
+				unitRefW = fmax(unitRefW, ceil([u sizeWithAttributes:downUnitAttrs].width));
+			}
+			speedUnitSlotW = fmax(unitRefW, fmax(upUnitW, downUnitW));
 
 			CGFloat rightEdge = speedNumX + speedNumSlotW;
 			if (speedUnitSlotW > 0.0) {

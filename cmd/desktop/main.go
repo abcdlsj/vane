@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -68,6 +69,8 @@ func main() {
 		attachedExternal bool
 		tray             *application.SystemTray
 		trayMu           sync.Mutex
+		lastTrayImage    []byte
+		lastTrayTemplate bool
 	)
 
 	getBackend := func() (*daemon.Daemon, *ipc.Client, http.Handler, bool) {
@@ -133,6 +136,18 @@ func main() {
 
 		if runtime.GOOS == "darwin" {
 			applyTray := func(img []byte, isTemplate bool) {
+				// Re-setting an identical image still makes the status bar
+				// re-layout the item; skip it when nothing visible changed.
+				trayMu.Lock()
+				same := lastTrayTemplate == isTemplate && bytes.Equal(lastTrayImage, img)
+				if !same {
+					lastTrayImage = img
+					lastTrayTemplate = isTemplate
+				}
+				trayMu.Unlock()
+				if same {
+					return
+				}
 				if isTemplate {
 					tr.SetTemplateIcon(img)
 				} else {
@@ -765,25 +780,25 @@ func main() {
 	}
 }
 
+// fmtCompactRate formats a byte rate as at most three significant characters
+// plus a unit ("512B", "1.0K", "99.9K", "420K", "5.8M"). The menu bar speed
+// readout reserves a fixed slot for this shape, so the status item never
+// changes width as traffic fluctuates.
 func fmtCompactRate(bps int64) string {
-	if bps < 1024 {
+	if bps < 1000 {
 		return fmt.Sprintf("%dB", max(int64(0), bps))
 	}
-	kb := float64(bps) / 1024.0
-	if kb < 1000 {
-		if kb >= 100 {
-			return fmt.Sprintf("%.0fK", kb)
+	v := float64(bps) / 1024.0
+	for _, unit := range []string{"K", "M", "G"} {
+		if v < 99.95 {
+			return fmt.Sprintf("%.1f%s", v, unit)
 		}
-		return fmt.Sprintf("%.1fK", kb)
-	}
-	mb := kb / 1024.0
-	if mb < 1000 {
-		if mb >= 100 {
-			return fmt.Sprintf("%.0fM", mb)
+		if v < 999.5 {
+			return fmt.Sprintf("%.0f%s", v, unit)
 		}
-		return fmt.Sprintf("%.1fM", mb)
+		v /= 1024.0
 	}
-	return fmt.Sprintf("%.1fG", mb/1024.0)
+	return "999G"
 }
 
 func newIPCProxyHandler(cli *ipc.Client) http.Handler {

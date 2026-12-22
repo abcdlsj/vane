@@ -48,9 +48,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return text ? (JSON.parse(text) as T) : ({} as T)
 }
 
+// Older daemons encode empty Go slices as null (e.g. no interfaces during
+// sleep/wake); coerce every array field so render paths can rely on them.
+function normalizeSnapshot(s: TopologySnapshot): TopologySnapshot {
+  return {
+    ...s,
+    interfaces: s.interfaces ?? [],
+    tunnels: s.tunnels ?? [],
+    groups: (s.groups ?? []).map((g) => ({ ...g, outbounds: g.outbounds ?? [] })),
+    nodes: s.nodes ?? [],
+    recent_flows: s.recent_flows ?? [],
+    traffic_series: s.traffic_series ?? [],
+    alerts: s.alerts ?? [],
+  }
+}
+
 export const api = {
-  status: () => request<TopologySnapshot>('/v1/status'),
-  doctor: () => request<DoctorReport>('/v1/doctor'),
+  status: () => request<TopologySnapshot>('/v1/status').then(normalizeSnapshot),
+  doctor: () =>
+    request<DoctorReport>('/v1/doctor').then((r) =>
+      r.snapshot ? { ...r, snapshot: normalizeSnapshot(r.snapshot) } : r,
+    ),
   switchGroup: (group: string, outbound: string) =>
     request('/v1/switch', { method: 'POST', body: JSON.stringify({ group, outbound }) }),
   setScene: (scene_id: string) =>

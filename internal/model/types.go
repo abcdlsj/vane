@@ -303,6 +303,39 @@ type TopologySnapshot struct {
 	Alerts        []AlertItem      `json:"alerts"`
 }
 
+// NormalizeSlices replaces nil slices with empty ones so the snapshot always
+// encodes JSON arrays instead of null. Interface enumeration can transiently
+// return nothing (sleep/wake, Wi-Fi hand-off), and the console treats these
+// fields as arrays.
+func (s *TopologySnapshot) NormalizeSlices() {
+	if s.Interfaces == nil {
+		s.Interfaces = []InterfaceInfo{}
+	}
+	if s.Tunnels == nil {
+		s.Tunnels = []CoexistTunnel{}
+	}
+	if s.Groups == nil {
+		s.Groups = []GroupStatus{}
+	}
+	for i := range s.Groups {
+		if s.Groups[i].Outbounds == nil {
+			s.Groups[i].Outbounds = []string{}
+		}
+	}
+	if s.Nodes == nil {
+		s.Nodes = []NodeStatus{}
+	}
+	if s.RecentFlows == nil {
+		s.RecentFlows = []FlowRecord{}
+	}
+	if s.TrafficSeries == nil {
+		s.TrafficSeries = []TrafficPoint{}
+	}
+	if s.Alerts == nil {
+		s.Alerts = []AlertItem{}
+	}
+}
+
 type AlertItem struct {
 	ID       string      `json:"id"`
 	Severity HealthState `json:"severity"`

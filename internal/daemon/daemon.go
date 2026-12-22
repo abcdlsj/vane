@@ -551,7 +551,7 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 
 	tsStatus := buildTailscaleStatus(cfg, d.eng, tunnels)
 
-	return model.TopologySnapshot{
+	snap := model.TopologySnapshot{
 		Timestamp:     time.Now(),
 		Mode:          d.eng.Mode(),
 		EngineVersion: d.eng.Version(),
@@ -579,6 +579,8 @@ func (d *Daemon) Snapshot() model.TopologySnapshot {
 		TrafficSeries: series,
 		Alerts:        alerts,
 	}
+	snap.NormalizeSlices()
+	return snap
 }
 
 func (d *Daemon) SwitchGroup(ctx context.Context, groupTag, outboundTag string) error {

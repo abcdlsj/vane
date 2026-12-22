@@ -5,6 +5,17 @@ uses the `## [x.y.z]` block below as the GitHub Release body. Keep the first
 ~500 characters user-facing and self-contained — that is what the update prompt
 shows.
 
+## [0.1.3] - 2026-12-22
+
+Fixes the console occasionally falling into a "rendering error" screen after sleep/wake or a Wi-Fi switch, recovers a blank console window on its own, and switches scenes automatically when the network changes.
+
+### Fixed
+- Topology snapshots no longer encode empty lists as `null` when no network interface is up, which crashed the topology canvas; the console also tolerates `null` from older daemons.
+- A blank macOS console window (WKWebView content lost) now reloads itself, and rendering errors show a recoverable screen with a reload button.
+
+### Changed
+- The daemon re-evaluates and switches the active scene when network interfaces change.
+
 ## [0.1.2] - 2026-12-19
 
 Fixes Intel (`x64`) macOS release packaging so the bundled `sing-box` runtime is properly included inside `Vane.app/Contents/Resources/sing-box`.

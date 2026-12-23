@@ -433,3 +433,36 @@ func TestCompileEmbeddedTailscale(t *testing.T) {
 		}
 	}
 }
+
+func TestDomainPoliciesSupportHostWildcards(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Base.DNS.DomainPolicies = map[string][]string{
+		"pre-app.example.com": {"10.0.0.53"},
+		"uat-*.example.com":   {"10.0.0.53"},
+	}
+	res := Compile(cfg, "home", "")
+	if !res.Valid {
+		t.Fatalf("expected valid config, got errors: %v", res.Errors)
+	}
+	var parsed struct {
+		DNS struct {
+			Rules []map[string]any `json:"rules"`
+		} `json:"dns"`
+	}
+	if err := json.Unmarshal([]byte(res.CompiledJSON), &parsed); err != nil {
+		t.Fatalf("compiled json invalid: %v", err)
+	}
+	var gotSuffix, gotRegex bool
+	for _, r := range parsed.DNS.Rules {
+		switch r["server"] {
+		case "dns-pol-pre-app-example-com":
+			gotSuffix = r["domain_suffix"] != nil && r["domain_regex"] == nil
+		case "dns-pol-uat-wild-example-com":
+			re, _ := r["domain_regex"].([]any)
+			gotRegex = len(re) == 1 && re[0] == `^uat-[^.]+\.example\.com$`
+		}
+	}
+	if !gotSuffix || !gotRegex {
+		t.Fatalf("domain policy rules wrong (suffix=%v regex=%v): %v", gotSuffix, gotRegex, parsed.DNS.Rules)
+	}
+}

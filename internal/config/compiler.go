@@ -372,10 +372,7 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 					srv["detour"] = "PROXY"
 				}
 				dnsServers = append(dnsServers, srv)
-				dnsRules = append(dnsRules, map[string]any{
-					"domain_suffix": []string{dom},
-					"server":        tag,
-				})
+				dnsRules = append(dnsRules, domainPolicyRule(dom, tag))
 			}
 			continue
 		}
@@ -385,10 +382,7 @@ func buildSingBoxConfig(cfg model.VaneConfig, scene model.SceneConfig, excludes 
 			"type":   "udp",
 			"server": first,
 		})
-		dnsRules = append(dnsRules, map[string]any{
-			"domain_suffix": []string{dom},
-			"server":        tag,
-		})
+		dnsRules = append(dnsRules, domainPolicyRule(dom, tag))
 	}
 	sceneDomains := make([]string, 0, len(scene.DNSOverrides))
 	for dom := range scene.DNSOverrides {
@@ -965,6 +959,22 @@ func parsePlainDNS(raw, fallbackHost string) string {
 		s = s[:idx]
 	}
 	return fallbackStr(s, fallbackHost)
+}
+
+// domainPolicyRule matches a domain_policies key. Plain keys match the domain
+// and its subdomains; keys with a "*" (e.g. "uat-*.example.com") match one
+// label per "*", which lets a policy cover a hostname prefix.
+func domainPolicyRule(dom, server string) map[string]any {
+	if strings.Contains(dom, "*") {
+		return map[string]any{
+			"domain_regex": []string{wildcardToRegex(dom)},
+			"server":       server,
+		}
+	}
+	return map[string]any{
+		"domain_suffix": []string{dom},
+		"server":        server,
+	}
 }
 
 func wildcardToRegex(pat string) string {

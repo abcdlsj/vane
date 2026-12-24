@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -1666,4 +1667,42 @@ func (s *SingBoxEngine) BenchmarkNodes(ctx context.Context, target string) []mod
 	}
 	s.mu.Unlock()
 	return results
+}
+
+// ProbeOutbound runs one clash-API delay test through outbound tag without
+// touching node history. It returns the delay in ms, or an error when sing-box
+// could not reach target through that outbound.
+func (s *SingBoxEngine) ProbeOutbound(ctx context.Context, tag, target string) (int, error) {
+	s.mu.RLock()
+	addr := s.clashAddr
+	s.mu.RUnlock()
+	if addr == "" {
+		return 0, errors.New("sing-box clash api not ready")
+	}
+	if target == "" {
+		target = "https://www.gstatic.com/generate_204"
+	}
+	endpoint := fmt.Sprintf("http://%s/proxies/%s/delay?timeout=3000&url=%s",
+		addr, url.PathEscape(tag), url.QueryEscape(target))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	var payload struct {
+		Delay   int    `json:"delay"`
+		Message string `json:"message"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&payload)
+	if payload.Delay <= 0 {
+		if payload.Message == "" {
+			payload.Message = fmt.Sprintf("delay test failed (%d)", resp.StatusCode)
+		}
+		return 0, errors.New(payload.Message)
+	}
+	return payload.Delay, nil
 }

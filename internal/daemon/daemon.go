@@ -36,6 +36,10 @@ type Options struct {
 	AllowSelfUpgrade bool
 	ProbeCheckFn     func(ctx context.Context, cfg model.VaneConfig) []model.InvariantCheck
 	OnChange         func(eventKind string)
+	// Test hooks for the egress self-heal (see heal.go).
+	EgressCheckFn      func(ctx context.Context) bool
+	PrimaryUpFn        func() bool
+	NetworkSettleDelay time.Duration
 }
 
 // Daemon owns the routing lifecycle, transactional config updates with
@@ -66,6 +70,8 @@ type Daemon struct {
 	signingAuthority    string
 	lastTUNReclaim      time.Time
 	lastSceneAutoSwitch time.Time
+	lastHeal            time.Time
+	healBackoff         time.Duration
 }
 
 func New(opts Options) (*Daemon, error) {
@@ -240,6 +246,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 			}, func(prev, curr []string) {
 				d.handleTUNPeersChanged(runCtx, prev, curr)
 			})
+			go d.egressWatchdog(runCtx, egressCheckInterval)
 		}
 	}
 
@@ -290,13 +297,19 @@ func (d *Daemon) notify(kind string) {
 }
 
 func (d *Daemon) handleInterfaceChanged(ctx context.Context, prev, curr string) {
-	_ = d.store.AddEvent("info", "interface", fmt.Sprintf("Primary interface changed: %s -> %s", prev, curr), "")
+	if prev == curr {
+		_ = d.store.AddEvent("info", "interface", fmt.Sprintf("Primary interface restored: %s", curr), "")
+	} else {
+		_ = d.store.AddEvent("info", "interface", fmt.Sprintf("Primary interface changed: %s -> %s", prev, curr), "")
+	}
 	if !d.opts.Demo {
 		d.mu.RLock()
 		excludes := d.cfg.Base.TUN.ExcludeAddress
 		d.mu.RUnlock()
 		ifaces, tunnels := netwatch.Observe(excludes)
-		d.reconcileSceneForNetwork(ctx, ifaces, tunnels)
+		if !d.reconcileSceneForNetwork(ctx, ifaces, tunnels) && d.eng.Mode() == model.ModeSingBox {
+			go d.verifyEgressAfterNetworkChange(ctx)
+		}
 	}
 	d.notify("interface")
 }

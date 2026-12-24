@@ -159,23 +159,32 @@ func MatchScene(scenes []model.SceneConfig, ifaces []model.InterfaceInfo, tunnel
 }
 
 // Watch polls interface fingerprints on a debounced interval and invokes onChange
-// when the primary physical interface or IPv4 address changes.
+// when the primary physical interface or IPv4 address changes, or when the
+// primary interface comes back after being gone (e.g. Wi-Fi dropping in an
+// elevator and re-joining with the same lease). In the recovery case prev and
+// curr are equal.
 func Watch(ctx context.Context, debounce time.Duration, onChange func(prev, curr string)) {
+	watchFingerprint(ctx, debounce, primaryFingerprint, onChange)
+}
+
+func primaryFingerprint() string {
+	ifaces, _ := Observe(nil)
+	var parts []string
+	for _, i := range ifaces {
+		if i.Primary {
+			parts = append(parts, i.Name+"="+i.IPv4)
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+func watchFingerprint(ctx context.Context, debounce time.Duration, fingerprint func() string, onChange func(prev, curr string)) {
 	if debounce <= 0 {
 		debounce = 2 * time.Second
 	}
-	fingerprint := func() string {
-		ifaces, _ := Observe(nil)
-		var parts []string
-		for _, i := range ifaces {
-			if i.Primary {
-				parts = append(parts, i.Name+"="+i.IPv4)
-			}
-		}
-		return strings.Join(parts, ",")
-	}
 
 	last := fingerprint()
+	offline := false
 	ticker := time.NewTicker(debounce)
 	defer ticker.Stop()
 
@@ -185,9 +194,14 @@ func Watch(ctx context.Context, debounce time.Duration, onChange func(prev, curr
 			return
 		case <-ticker.C:
 			curr := fingerprint()
-			if curr != "" && curr != last {
+			if curr == "" {
+				offline = true
+				continue
+			}
+			if curr != last || offline {
 				prev := last
 				last = curr
+				offline = false
 				onChange(prev, curr)
 			}
 		}

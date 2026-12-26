@@ -110,8 +110,26 @@ final class TunnelController {
         }
 
         seedBaselineMetrics()
+        if !isSimulator {
+            // Start from the last state the widget showed; loadTunnelManager() then
+            // confirms it against the real tunnel status, so the widget does not
+            // flash "disconnected" on every launch.
+            isConnected = AppGroupStore.loadWidgetState().isConnected
+        }
         applyLaunchArguments()
         syncWidgetSnapshot()
+
+        NotificationCenter.default.addObserver(
+            forName: .NEVPNStatusDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let connection = note.object as? NEVPNConnection else { return }
+            let status = connection.status
+            Task { @MainActor [weak self] in
+                self?.applyTunnelStatus(status)
+            }
+        }
 
         NotificationCenter.default.addObserver(
             forName: .NSProcessInfoPowerStateDidChange,
@@ -202,10 +220,9 @@ final class TunnelController {
             do {
                 let mgr = try await ensureTunnelManager()
                 try mgr.connection.startVPNTunnel()
-                self.isConnected = true
-                self.isTransitioning = false
-                self.syncWidgetSnapshot()
-                self.startTelemetryLoop()
+                // NEVPNStatusDidChange moves us to connected (or back to standby
+                // if the extension fails); until then the button keeps spinning.
+                self.applyTunnelStatus(mgr.connection.status)
             } catch {
                 self.isTransitioning = false
                 self.statusMessage = error.localizedDescription
@@ -260,6 +277,9 @@ final class TunnelController {
             let snap = AppGroupStore.loadWidgetState()
             if snap.routingMode != routingMode {
                 routingMode = snap.routingMode
+            }
+            if !isSimulator, let status = tunnelManager?.connection.status {
+                applyTunnelStatus(status)
             }
             if isConnected {
                 startTelemetryLoop()
@@ -432,14 +452,47 @@ final class TunnelController {
 
     // MARK: - NetworkExtension Plumbing
 
+    /// Single place that maps the system tunnel status onto the UI. Every writer
+    /// (status notifications, launch load, returning to the foreground) goes
+    /// through here, so the power button, Control Center and widget never show a
+    /// value the tunnel is not actually in.
+    func applyTunnelStatus(_ status: NEVPNStatus) {
+        switch status {
+        case .connected:
+            isTransitioning = false
+            guard !isConnected else { return }
+            isConnected = true
+            statusMessage = nil
+            syncWidgetSnapshot()
+            startTelemetryLoop()
+        case .disconnected, .invalid:
+            isTransitioning = false
+            guard isConnected else { return }
+            isConnected = false
+            telemetryTask?.cancel()
+            telemetryTask = nil
+            connectedSeconds = 0
+            currentUpBps = 0
+            currentDownBps = 0
+            syncWidgetSnapshot()
+        case .connecting, .reasserting:
+            isTransitioning = true
+        case .disconnecting:
+            // disconnect() already shows standby; a system-initiated stop is
+            // settled by the .disconnected that follows.
+            break
+        @unknown default:
+            break
+        }
+    }
+
     private func loadTunnelManager() async {
         guard !isSimulator else { return }
         do {
             let managers = try await NETunnelProviderManager.loadAllFromPreferences()
             if let existing = managers.first {
                 self.tunnelManager = existing
-                self.isConnected = (existing.connection.status == .connected)
-                if self.isConnected { startTelemetryLoop() }
+                applyTunnelStatus(existing.connection.status)
             }
         } catch {
             // Ignored until user connects

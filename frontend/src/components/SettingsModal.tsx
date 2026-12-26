@@ -249,7 +249,7 @@ export const SettingsModal: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="px-5 py-4 divide-y divide-[var(--line)] overflow-y-auto">
+        <div className="px-5 py-4 overflow-y-auto">
           {/* Theme */}
           <div className="py-3.5 first:pt-0 flex items-center justify-between gap-4">
             <span className="text-[13px] font-medium whitespace-nowrap">{t(lang, 'appearance')}</span>

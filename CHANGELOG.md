@@ -5,6 +5,22 @@ uses the `## [x.y.z]` block below as the GitHub Release body. Keep the first
 ~500 characters user-facing and self-contained — that is what the update prompt
 shows.
 
+## [0.1.4] - 2026-12-26
+
+Vane 0.1.4 recovers automatically when a Wi-Fi switch or elevator disconnects and reconnects on the same address, allows host wildcards in DNS rules, drops stale status polls, and makes the iOS app follow the real tunnel state in Control Center, widgets and the power button.
+
+### Fixed
+- **Egress after a link flap:** when a network drops and reconnects with the same interface and IP, the daemon restarts `sing-box` if egress dies, with a 30-second watchdog and restart throttling.
+- **Stale status polling:** after toggling TUN, system proxy, node or scene, a poll sent before the action can no longer overwrite the new value on screen for 2.5 seconds.
+- **iOS tunnel state:** the power button, Control Center and widget switches follow the real VPN state — connecting spins, connected turns green only when up, failures return to standby, and on-demand reconnects show up. The widget no longer flashes "disconnected" at launch.
+
+### Added
+- **DNS host wildcards:** `domain_policies` now accepts wildcard hostnames such as `*.example.com`.
+
+### Improved
+- **Preferences:** preference rows use spacing instead of divider lines while data lists keep their rules.
+- **Menu bar:** the speed item keeps a constant width.
+
 ## [0.1.3] - 2026-12-22
 
 Fixes the console occasionally falling into a "rendering error" screen after sleep/wake or a Wi-Fi switch, recovers a blank console window on its own, and switches scenes automatically when the network changes.

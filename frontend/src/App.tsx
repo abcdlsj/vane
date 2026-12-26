@@ -48,9 +48,17 @@ export const App: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null)
   const sceneMenuRef = useRef<HTMLDivElement>(null)
 
+  // The 2.5s poll and the refresh after a toggle run in parallel. Drop any
+  // response older than one already shown, or a poll that left before the
+  // POST would briefly put the old TUN/proxy/node value back.
+  const refreshSeqRef = useRef(0)
+  const shownSeqRef = useRef(0)
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeqRef.current
     try {
       const snap = await api.status()
+      if (seq < shownSeqRef.current) return
+      shownSeqRef.current = seq
       setSnapshot(snap)
     } catch {
       // keep previous snapshot on transient hiccup

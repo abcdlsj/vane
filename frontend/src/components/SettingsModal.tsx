@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { type Lang, t } from '../i18n'
-import type { TUNServiceStatus, TailscaleStatus, UIPreferences, UpdateStatus } from '../types'
+import type { AccountStatus, TUNServiceStatus, TailscaleStatus, UIPreferences, UpdateStatus } from '../types'
 import { ArrowUpRightIcon, MoonIcon, RotateCwIcon, SunIcon, SunMoonIcon, TailscaleMeshIcon, XIcon } from './Icons'
 
 interface Props {
@@ -16,6 +16,7 @@ interface Props {
   onToggleTUN: (enabled: boolean) => void
   onToggleSystemProxy: (enabled: boolean) => void
   onRefresh?: () => void
+  onAccountSynced?: () => void
 }
 
 export const SettingsModal: React.FC<Props> = ({
@@ -30,6 +31,7 @@ export const SettingsModal: React.FC<Props> = ({
   onToggleTUN,
   onToggleSystemProxy,
   onRefresh,
+  onAccountSynced,
 }) => {
   const [upd, setUpd] = useState<UpdateStatus | null>(null)
   const [checkedOnce, setCheckedOnce] = useState(false)
@@ -46,6 +48,16 @@ export const SettingsModal: React.FC<Props> = ({
   const [tsAcceptRoutes, setTsAcceptRoutes] = useState(true)
   const [tsBusy, setTsBusy] = useState(false)
   const [tsErr, setTsErr] = useState<string | null>(null)
+  const [acc, setAcc] = useState<AccountStatus | null>(null)
+  const [accConnectOpen, setAccConnectOpen] = useState(false)
+  const [accServerUrl, setAccServerUrl] = useState('')
+  const [accMethod, setAccMethod] = useState<'browser' | 'device' | 'recovery'>('browser')
+  const [accEmail, setAccEmail] = useState('')
+  const [accRecoveryKey, setAccRecoveryKey] = useState('')
+  const [accUnlockKey, setAccUnlockKey] = useState('')
+  const [accBusy, setAccBusy] = useState(false)
+  const [accErr, setAccErr] = useState<string | null>(null)
+  const lastAccSyncSeq = useRef<number>(0)
 
   useEffect(() => {
     if (!open) return
@@ -69,7 +81,22 @@ export const SettingsModal: React.FC<Props> = ({
         })
         .catch(() => {})
     }
+    const loadAccount = () => {
+      api
+        .accountStatus()
+        .then((s) => {
+          if (!alive) return
+          setAcc(s)
+          const seq = s.syncSeq ?? 0
+          if (lastAccSyncSeq.current > 0 && seq > lastAccSyncSeq.current) {
+            onAccountSynced?.()
+          }
+          lastAccSyncSeq.current = seq
+        })
+        .catch(() => {})
+    }
     load()
+    loadAccount()
     api
       .getAutoStart()
       .then((res) => {
@@ -82,7 +109,10 @@ export const SettingsModal: React.FC<Props> = ({
         if (alive) setTunSvc(res)
       })
       .catch(() => {})
-    const timer = window.setInterval(load, 1500)
+    const timer = window.setInterval(() => {
+      load()
+      loadAccount()
+    }, 1500)
     return () => {
       alive = false
       window.clearInterval(timer)
@@ -220,6 +250,57 @@ export const SettingsModal: React.FC<Props> = ({
       await api.updateRestart()
     } catch (e) {
       setUpd((prev) => (prev ? { ...prev, error: String(e) } : prev))
+    }
+  }
+
+  const runAccountAction = async (fn: () => Promise<AccountStatus>, onDone?: () => void) => {
+    setAccBusy(true)
+    setAccErr(null)
+    try {
+      const next = await fn()
+      setAcc(next)
+      if ((next.syncSeq ?? 0) > lastAccSyncSeq.current) {
+        lastAccSyncSeq.current = next.syncSeq ?? 0
+        onAccountSynced?.()
+      }
+      onDone?.()
+    } catch (e) {
+      setAccErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setAccBusy(false)
+    }
+  }
+
+  const handleConnectServer = () =>
+    runAccountAction(() => api.accountConnect(accServerUrl.trim()), () => {
+      setAccConnectOpen(false)
+      setAccServerUrl('')
+    })
+
+  const handleSignInBrowser = async () => {
+    setAccBusy(true)
+    setAccErr(null)
+    try {
+      const res = await api.accountSignInBrowser()
+      setAcc(res.status)
+    } catch (e) {
+      setAccErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setAccBusy(false)
+    }
+  }
+
+  const handleSignInDevice = async () => {
+    setAccBusy(true)
+    setAccErr(null)
+    try {
+      await api.accountSignInDevice()
+      const next = await api.accountStatus()
+      setAcc(next)
+    } catch (e) {
+      setAccErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setAccBusy(false)
     }
   }
 
@@ -650,6 +731,275 @@ export const SettingsModal: React.FC<Props> = ({
               </div>
             )}
           </div>
+
+          {acc?.configured ? (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <div className="text-[11px] uppercase tracking-[0.06em] font-medium text-[var(--fg-3)]">
+                  {t(lang, 'accountTitle')}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] mono text-[var(--fg-3)] truncate max-w-[180px]" title={acc.serverUrl}>
+                    {acc.serverUrl.replace(/^https?:\/\//, '')}
+                  </span>
+                  <button
+                    onClick={() => runAccountAction(() => api.accountDisconnect())}
+                    disabled={accBusy}
+                    className="text-[11px] text-[var(--fg-3)] hover:text-[var(--fg)] transition-colors disabled:opacity-50"
+                  >
+                    {t(lang, 'accountDisconnect')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-[10px] border border-[var(--border)] bg-[var(--bg-subtle)] space-y-2.5">
+                {!acc.signedIn ? (
+                  <>
+                    <div className="flex items-center gap-1 p-0.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg-surface)]">
+                      {(['browser', 'device', 'recovery'] as const).map((m) => (
+                        <button
+                          key={m}
+                          onClick={() => {
+                            setAccMethod(m)
+                            setAccErr(null)
+                          }}
+                          className={`flex-1 py-1 rounded-[5px] text-[11px] font-medium transition-colors ${
+                            accMethod === m
+                              ? 'bg-[var(--bg-subtle)] text-[var(--fg)] shadow-[var(--shadow-sm)]'
+                              : 'text-[var(--fg-3)] hover:text-[var(--fg)]'
+                          }`}
+                        >
+                          {m === 'browser'
+                            ? t(lang, 'accountSignInBrowser')
+                            : m === 'device'
+                              ? t(lang, 'accountSignInDevice')
+                              : t(lang, 'accountSignInRecovery')}
+                        </button>
+                      ))}
+                    </div>
+
+                    {accMethod === 'browser' && (
+                      <button
+                        onClick={handleSignInBrowser}
+                        disabled={accBusy}
+                        className="w-full py-1.5 rounded-[7px] bg-[var(--fg)] text-[var(--bg-surface)] text-[12px] font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
+                      >
+                        {accBusy ? t(lang, 'accountConnecting') : t(lang, 'accountSignInBrowser')}
+                      </button>
+                    )}
+
+                    {accMethod === 'device' && (
+                      <div className="space-y-2">
+                        {acc.pendingDevice ? (
+                          <div className="p-2.5 rounded-[7px] border border-[var(--border)] bg-[var(--bg-surface)] space-y-1.5">
+                            <div className="text-[11px] text-[var(--fg-3)]">
+                              {t(lang, 'accountDevicePrompt')}{' '}
+                              <span className="mono text-[var(--fg-2)] select-all">
+                                {acc.pendingDevice.verificationUri}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[16px] font-semibold tracking-[0.14em] mono text-[var(--fg)] select-all">
+                                {acc.pendingDevice.userCode}
+                              </span>
+                              <button
+                                onClick={() => runAccountAction(() => api.accountCancelAuth())}
+                                disabled={accBusy}
+                                className="px-2 py-1 rounded-[5px] border border-[var(--border)] text-[11px] text-[var(--fg-2)] hover:text-[var(--fg)]"
+                              >
+                                {t(lang, 'accountCancel')}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={handleSignInDevice}
+                            disabled={accBusy}
+                            className="w-full py-1.5 rounded-[7px] bg-[var(--fg)] text-[var(--bg-surface)] text-[12px] font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
+                          >
+                            {accBusy ? t(lang, 'accountConnecting') : t(lang, 'accountSignInDevice')}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {accMethod === 'recovery' && (
+                      <div className="space-y-2">
+                        <input
+                          type="email"
+                          value={accEmail}
+                          onChange={(e) => setAccEmail(e.target.value)}
+                          placeholder={t(lang, 'accountEmailPlaceholder')}
+                          className="w-full px-2.5 py-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] text-[12px] text-[var(--fg)] focus:outline-none focus:border-[var(--border-strong)]"
+                        />
+                        <input
+                          type="password"
+                          value={accRecoveryKey}
+                          onChange={(e) => setAccRecoveryKey(e.target.value)}
+                          placeholder={t(lang, 'accountRecoveryPlaceholder')}
+                          className="w-full px-2.5 py-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] text-[12px] mono text-[var(--fg)] focus:outline-none focus:border-[var(--border-strong)]"
+                        />
+                        <button
+                          onClick={() =>
+                            runAccountAction(
+                              () => api.accountSignInRecovery(accEmail.trim(), accRecoveryKey.trim()),
+                              () => setAccRecoveryKey('')
+                            )
+                          }
+                          disabled={accBusy || !accEmail.trim() || !accRecoveryKey.trim()}
+                          className="w-full py-1.5 rounded-[7px] bg-[var(--fg)] text-[var(--bg-surface)] text-[12px] font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
+                        >
+                          {t(lang, 'accountSignInRecovery')}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : !acc.vaultUnlocked ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12px] font-medium text-[var(--fg)] truncate">
+                        {acc.user?.email || acc.deviceName}
+                      </span>
+                      <button
+                        onClick={() => runAccountAction(() => api.accountSignOut())}
+                        disabled={accBusy}
+                        className="text-[11px] text-[var(--fg-3)] hover:text-[var(--fg)]"
+                      >
+                        {t(lang, 'accountSignOut')}
+                      </button>
+                    </div>
+                    <div className="text-[11px] text-[var(--fg-3)]">{t(lang, 'accountUnlockTitle')}</div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="password"
+                        value={accUnlockKey}
+                        onChange={(e) => setAccUnlockKey(e.target.value)}
+                        placeholder={t(lang, 'accountRecoveryPlaceholder')}
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] text-[12px] mono text-[var(--fg)] focus:outline-none focus:border-[var(--border-strong)]"
+                      />
+                      <button
+                        onClick={() =>
+                          runAccountAction(
+                            () => api.accountUnlockVault(accUnlockKey.trim()),
+                            () => setAccUnlockKey('')
+                          )
+                        }
+                        disabled={accBusy || !accUnlockKey.trim()}
+                        className="px-3 py-1.5 rounded-[6px] bg-[var(--fg)] text-[var(--bg-surface)] text-[12px] font-medium hover:opacity-90 disabled:opacity-50"
+                      >
+                        {t(lang, 'accountUnlockBtn')}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium text-[var(--fg)] truncate">
+                          {acc.user?.email || acc.deviceName}
+                        </div>
+                        <div className="text-[11px] text-[var(--fg-3)] mono truncate">
+                          {acc.deviceName}
+                          {acc.lastRevision ? ` · ${t(lang, 'accountRevisionPrefix')} ${acc.lastRevision}` : ''}
+                          {acc.lastSyncedAt
+                            ? ` · ${new Date(acc.lastSyncedAt).toLocaleTimeString()}`
+                            : ` · ${t(lang, 'accountNeverSynced')}`}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => runAccountAction(() => api.accountSignOut())}
+                        disabled={accBusy}
+                        className="text-[11px] text-[var(--fg-3)] hover:text-[var(--fg)] shrink-0"
+                      >
+                        {t(lang, 'accountSignOut')}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => runAccountAction(() => api.accountSync())}
+                        disabled={accBusy || acc.syncing}
+                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[var(--fg)] text-[var(--bg-surface)] text-[11px] font-medium hover:opacity-90 disabled:opacity-50"
+                      >
+                        <RotateCwIcon className={`w-3 h-3 ${acc.syncing ? 'animate-spin' : ''}`} />
+                        {acc.syncing ? t(lang, 'accountSyncing') : t(lang, 'accountSyncNow')}
+                      </button>
+                      <button
+                        onClick={() => runAccountAction(() => api.accountSetPaused(!acc.syncPaused))}
+                        disabled={accBusy}
+                        className="px-2.5 py-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] text-[11px] text-[var(--fg-2)] hover:text-[var(--fg)] disabled:opacity-50"
+                      >
+                        {acc.syncPaused ? t(lang, 'accountResumeSync') : t(lang, 'accountPauseSync')}
+                      </button>
+                    </div>
+
+                    <label className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border)] text-[11px] text-[var(--fg-2)] cursor-pointer select-none">
+                      <span>{t(lang, 'accountSyncSecrets')}</span>
+                      <input
+                        type="checkbox"
+                        checked={acc.includeSecrets}
+                        onChange={(e) => runAccountAction(() => api.accountSetSecrets(e.target.checked))}
+                        disabled={accBusy}
+                        className="accent-[var(--fg)]"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {(accErr || acc.authError || acc.lastError) && (
+                  <div className="text-[11px] mono text-[var(--fg-2)] break-words">
+                    {accErr || acc.authError || acc.lastError}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="pt-1 border-t border-[var(--border)]">
+              {!accConnectOpen ? (
+                <button
+                  onClick={() => {
+                    setAccErr(null)
+                    setAccConnectOpen(true)
+                  }}
+                  className="text-[11px] text-[var(--fg-3)] hover:text-[var(--fg-2)] transition-colors"
+                >
+                  {t(lang, 'accountConnectFooter')}
+                </button>
+              ) : (
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="url"
+                      value={accServerUrl}
+                      onChange={(e) => setAccServerUrl(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && accServerUrl.trim()) handleConnectServer()
+                      }}
+                      placeholder={t(lang, 'accountServerPlaceholder')}
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-subtle)] text-[12px] mono text-[var(--fg)] focus:outline-none focus:border-[var(--border-strong)]"
+                    />
+                    <button
+                      onClick={handleConnectServer}
+                      disabled={accBusy || !accServerUrl.trim()}
+                      className="px-2.5 py-1.5 rounded-[6px] bg-[var(--fg)] text-[var(--bg-surface)] text-[11px] font-medium hover:opacity-90 disabled:opacity-50"
+                    >
+                      {t(lang, 'accountConnect')}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setAccConnectOpen(false)
+                        setAccErr(null)
+                      }}
+                      className="px-2 py-1.5 text-[11px] text-[var(--fg-3)] hover:text-[var(--fg)]"
+                    >
+                      {t(lang, 'accountCancel')}
+                    </button>
+                  </div>
+                  {accErr && <div className="text-[11px] mono text-[var(--fg-2)]">{accErr}</div>}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

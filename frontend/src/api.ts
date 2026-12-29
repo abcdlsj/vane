@@ -16,6 +16,9 @@ import type {
   UIPreferences,
   UpdateStatus,
   ValidateResult,
+  AccountPendingDevice,
+  AccountStatus,
+  BrowserSignInResult,
 } from './types'
 
 function clientTag(): string {
@@ -146,6 +149,40 @@ export const api = {
     request<ApplyResult>('/v1/topology/detour', {
       method: 'POST',
       body: JSON.stringify(req),
+    }),
+
+  accountStatus: () => request<AccountStatus>('/account/status'),
+  accountConnect: (serverUrl: string) =>
+    request<AccountStatus>('/account/connect', {
+      method: 'POST',
+      body: JSON.stringify({ serverUrl }),
+    }),
+  accountDisconnect: () => request<AccountStatus>('/account/disconnect', { method: 'POST' }),
+  accountSignInBrowser: () => request<BrowserSignInResult>('/account/signin/browser', { method: 'POST' }),
+  accountSignInDevice: () => request<AccountPendingDevice>('/account/signin/device', { method: 'POST' }),
+  accountCancelAuth: () => request<AccountStatus>('/account/auth/cancel', { method: 'POST' }),
+  accountSignInRecovery: (email: string, recoveryKey: string) =>
+    request<AccountStatus>('/account/signin/recovery', {
+      method: 'POST',
+      body: JSON.stringify({ email, recoveryKey }),
+    }),
+  accountUnlockVault: (recoveryKey: string) =>
+    request<AccountStatus>('/account/vault/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ recoveryKey }),
+    }),
+  accountSignOut: () => request<AccountStatus>('/account/signout', { method: 'POST' }),
+  accountRefresh: () => request<AccountStatus>('/account/refresh', { method: 'POST' }),
+  accountSync: () => request<AccountStatus>('/account/sync', { method: 'POST' }),
+  accountSetPaused: (paused: boolean) =>
+    request<AccountStatus>('/account/pause', {
+      method: 'POST',
+      body: JSON.stringify({ paused }),
+    }),
+  accountSetSecrets: (include: boolean) =>
+    request<AccountStatus>('/account/secrets', {
+      method: 'POST',
+      body: JSON.stringify({ include }),
     }),
 }
 

@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		041ED722DBAA93B85BF3FFC6 /* VaneModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBB0F79A81ADD8BFB7CF7248 /* VaneModels.swift */; };
 		18A2533144D757A09C84F424 /* VaneModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBB0F79A81ADD8BFB7CF7248 /* VaneModels.swift */; };
+		1A8027F73E8604098C7C71E6 /* AccountCryptoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25AAC049A3995D375BAD5075 /* AccountCryptoTests.swift */; };
+		1CFCB1D791B54732F880DBD9 /* AccountKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 264F288D04B6542D92D9A4EE /* AccountKeychain.swift */; };
 		1E0512B01C4B5DCD83677C0A /* ConsoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC7F9ABDAA1C50724AF7AB1B /* ConsoleView.swift */; };
 		225CFCEE5FA277C09EEE33D0 /* NodesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA8D7C84B26E5724C9FBDDE7 /* NodesView.swift */; };
 		251FEFDA80123913655C43E9 /* VaneConfigCompiler.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA77D23E4BC5B06425764888 /* VaneConfigCompiler.swift */; };
@@ -19,12 +21,14 @@
 		400BCF5FB3F03F27736AC25C /* VaneConfigCompiler.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA77D23E4BC5B06425764888 /* VaneConfigCompiler.swift */; };
 		52626CA55D7BDBC0962E8708 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79827329C241E62AEA0A50C4 /* ContentView.swift */; };
 		7828E2C3660CAA155AA9C5BB /* ClashAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F0582B0436937112F84C778 /* ClashAPIClient.swift */; };
+		8EB1270ED7C8D29D9FE1974A /* AccountSyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75C217E76DA25E850DD751B9 /* AccountSyncClient.swift */; };
 		9385E5127AC97DB1FC331DCF /* VaneAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62C919ABC47F911A564D273 /* VaneAppIntents.swift */; };
 		93AC4A82AA1B1DFE033D7831 /* VaneConfigCompiler.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA77D23E4BC5B06425764888 /* VaneConfigCompiler.swift */; };
 		9FE022721BEC819642AB9F37 /* VaneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F79FC0DE8AC43C2B2E6EAA4F /* VaneApp.swift */; };
 		A4D01E1AAF382EE2CB46B386 /* VaneTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF87636890787E44D65E0394 /* VaneTheme.swift */; };
 		A5FAA854906370BE3866E503 /* VaneControlToggle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D488B2ECF203D990E648DA5 /* VaneControlToggle.swift */; };
 		A73B679981EB9FD3B108AADF /* ExplainSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EA01E2505AAC2F8F86A2FD1 /* ExplainSheetView.swift */; };
+		ABFF60B136E11228048CA82C /* AccountCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B4C9B8DAA5090C479A98BA8 /* AccountCrypto.swift */; };
 		B0EBBE7C92E01DAC76558F8D /* TunnelController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E51C60DF27E7501F5704C13 /* TunnelController.swift */; };
 		B4986FDF7739A3C4C2FC0CB7 /* ActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4121F257B60405CCF1EA0D95 /* ActivityView.swift */; };
 		B50B6336FDE19C55652E2FD0 /* VaneStatusWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D378307FCE5AFB75E88D2638 /* VaneStatusWidget.swift */; };
@@ -33,6 +37,7 @@
 		C582D324DFFC97750EBDF4B6 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22B71A7DC7098A2B690B2A6 /* AppGroupStore.swift */; };
 		C637C04FB3A989E411EDFCB6 /* SparklineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C95FB3BC5EE60DF4EDAF5B81 /* SparklineView.swift */; };
 		E01FBCBA6D7A4C11C83EB92C /* VaneWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6F9C28B6757327BA7D7C683 /* VaneWidgetsBundle.swift */; };
+		E08C3F112C28651780C450CD /* AccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F30FE9AA4B865747E9FA8F8 /* AccountView.swift */; };
 		EF4F0DC760CD200E0B35FEF7 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FDEDDB818547FDFA5DDDEDF /* PacketTunnelProvider.swift */; };
 		F6D2B0EDC12A9E5ECD2AD287 /* VaneAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62C919ABC47F911A564D273 /* VaneAppIntents.swift */; };
 		FA26393DBE8C5E565AFC96A3 /* VaneTunnel.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E7D429A1A9AE811D04C7003B /* VaneTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -81,13 +86,18 @@
 /* Begin PBXFileReference section */
 		1B6E593DD13CF429C6A395CA /* VaneWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VaneWidgets.entitlements; sourceTree = "<group>"; };
 		1F0582B0436937112F84C778 /* ClashAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClashAPIClient.swift; sourceTree = "<group>"; };
+		25AAC049A3995D375BAD5075 /* AccountCryptoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountCryptoTests.swift; sourceTree = "<group>"; };
+		264F288D04B6542D92D9A4EE /* AccountKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountKeychain.swift; sourceTree = "<group>"; };
 		2A9C52B145C8730EA4708537 /* VaneTunnel.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VaneTunnel.entitlements; sourceTree = "<group>"; };
+		2B4C9B8DAA5090C479A98BA8 /* AccountCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountCrypto.swift; sourceTree = "<group>"; };
 		2D488B2ECF203D990E648DA5 /* VaneControlToggle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaneControlToggle.swift; sourceTree = "<group>"; };
+		2F30FE9AA4B865747E9FA8F8 /* AccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountView.swift; sourceTree = "<group>"; };
 		3E51C60DF27E7501F5704C13 /* TunnelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelController.swift; sourceTree = "<group>"; };
 		3EA01E2505AAC2F8F86A2FD1 /* ExplainSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExplainSheetView.swift; sourceTree = "<group>"; };
 		4121F257B60405CCF1EA0D95 /* ActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityView.swift; sourceTree = "<group>"; };
 		5FDEDDB818547FDFA5DDDEDF /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
 		750D28A1F73E19B1E1D98BE0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		75C217E76DA25E850DD751B9 /* AccountSyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSyncClient.swift; sourceTree = "<group>"; };
 		79827329C241E62AEA0A50C4 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		9474023D6B3D413DEAA972BF /* Vane.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Vane.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AF87636890787E44D65E0394 /* VaneTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaneTheme.swift; sourceTree = "<group>"; };
@@ -183,6 +193,7 @@
 		AA891E63487DB691C86855C1 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				2F30FE9AA4B865747E9FA8F8 /* AccountView.swift */,
 				4121F257B60405CCF1EA0D95 /* ActivityView.swift */,
 				F9B31AFC697AC78AC5FD1100 /* ConfigView.swift */,
 				BC7F9ABDAA1C50724AF7AB1B /* ConsoleView.swift */,
@@ -195,6 +206,7 @@
 		BE5FB3519F1E5CF826F5B76A /* VaneTests */ = {
 			isa = PBXGroup;
 			children = (
+				25AAC049A3995D375BAD5075 /* AccountCryptoTests.swift */,
 				BB0173F280A23CEA53599242 /* VaneConfigCompilerTests.swift */,
 			);
 			path = VaneTests;
@@ -203,6 +215,9 @@
 		D58F3476E0E17ACD732B8671 /* Engine */ = {
 			isa = PBXGroup;
 			children = (
+				2B4C9B8DAA5090C479A98BA8 /* AccountCrypto.swift */,
+				264F288D04B6542D92D9A4EE /* AccountKeychain.swift */,
+				75C217E76DA25E850DD751B9 /* AccountSyncClient.swift */,
 				1F0582B0436937112F84C778 /* ClashAPIClient.swift */,
 				3E51C60DF27E7501F5704C13 /* TunnelController.swift */,
 			);
@@ -369,6 +384,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				ABFF60B136E11228048CA82C /* AccountCrypto.swift in Sources */,
+				1CFCB1D791B54732F880DBD9 /* AccountKeychain.swift in Sources */,
+				8EB1270ED7C8D29D9FE1974A /* AccountSyncClient.swift in Sources */,
+				E08C3F112C28651780C450CD /* AccountView.swift in Sources */,
 				B4986FDF7739A3C4C2FC0CB7 /* ActivityView.swift in Sources */,
 				C582D324DFFC97750EBDF4B6 /* AppGroupStore.swift in Sources */,
 				7828E2C3660CAA155AA9C5BB /* ClashAPIClient.swift in Sources */,
@@ -391,6 +410,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1A8027F73E8604098C7C71E6 /* AccountCryptoTests.swift in Sources */,
 				3EAD94A4CE4ABECF8EA54D95 /* VaneConfigCompilerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

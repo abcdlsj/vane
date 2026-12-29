@@ -18,6 +18,10 @@ APP_BUNDLE="${OUT_DIR}/Vane.app"
 KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
 IDENTITY_FILE="${HOME}/.config/macos-codesign/identity"
 LDFLAGS="-w -s -X main.version=${VERSION}"
+# Scheme 2: CI builds stay pure-local; only local non-CI builds with ACCOUNT_URL set inject a default account server.
+if [[ -z "${CI:-}" && -n "${ACCOUNT_URL:-}" ]]; then
+  LDFLAGS="${LDFLAGS} -X main.buildAccountURL=${ACCOUNT_URL}"
+fi
 
 echo "==> Vane ${VERSION} (${BUILD_NUMBER}) for darwin/${ARCH}"
 
@@ -121,6 +125,17 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<PLIST
   <true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>
   <true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.abcdlsj.vane</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>vane</string>
+      </array>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST

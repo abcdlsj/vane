@@ -52,6 +52,7 @@ final class TunnelController {
     var connectedSeconds: Int = 0
     var isProbing: Bool = false
     var statusMessage: String?
+    var onLocalStateChanged: (() -> Void)?
 
     var selectedNodes: [String: String] = [:]
     var nodeRTTs: [String: Int] = [:]
@@ -266,6 +267,7 @@ final class TunnelController {
         if isConnected {
             sendIPC(TunnelIPCRequest(command: .reloadConfig))
         }
+        onLocalStateChanged?()
     }
 
     /// Stops all UI/telemetry polling immediately when the app leaves the foreground
@@ -342,6 +344,7 @@ final class TunnelController {
         }
         recompile()
         sendIPC(TunnelIPCRequest(command: .reloadConfig))
+        onLocalStateChanged?()
     }
 
     func selectNode(_ nodeTag: String, inGroup groupTag: String) {
@@ -354,11 +357,16 @@ final class TunnelController {
             _ = await clashClient.selectProxy(group: groupTag, node: nodeTag)
         }
         sendIPC(TunnelIPCRequest(command: .selectNode, group: groupTag, node: nodeTag))
+        onLocalStateChanged?()
     }
 
-    func setTheme(_ pref: VaneThemePreference) {
+    func setTheme(_ pref: VaneThemePreference, notifyAccount: Bool = true) {
+        guard themePreference != pref else { return }
         themePreference = pref
         AppGroupStore.defaults.set(pref.rawValue, forKey: "vane.theme")
+        if notifyAccount {
+            onLocalStateChanged?()
+        }
     }
 
     func runBenchmark(forGroup groupTag: String? = nil) {
@@ -424,12 +432,26 @@ final class TunnelController {
     }
 
     private func applyConfig(_ newConfig: VaneConfig) {
+        applySyncedState(config: newConfig, activeSceneID: nil, selectedNodes: nil)
+        onLocalStateChanged?()
+    }
+
+    func applySyncedState(
+        config newConfig: VaneConfig,
+        activeSceneID sceneOverride: String?,
+        selectedNodes nodesOverride: [String: String]?
+    ) {
         self.config = newConfig
-        self.activeSceneID = newConfig.scenes.first?.id ?? "home"
-        self.selectedNodes = [:]
+        let resolvedScene = sceneOverride.flatMap { id in
+            newConfig.scenes.contains(where: { $0.id == id }) ? id : nil
+        } ?? newConfig.scenes.first?.id ?? "home"
+        self.activeSceneID = resolvedScene
+
+        var nextNodes: [String: String] = [:]
         for g in newConfig.groups {
-            self.selectedNodes[g.tag] = g.defaultOutbound
+            nextNodes[g.tag] = nodesOverride?[g.tag] ?? g.defaultOutbound
         }
+        self.selectedNodes = nextNodes
         self.clashClient = ClashAPIClient(address: newConfig.clashAPI)
         AppGroupStore.saveConfig(newConfig)
         recompile()

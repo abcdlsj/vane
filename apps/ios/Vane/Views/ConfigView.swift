@@ -3,6 +3,7 @@ import UIKit
 
 struct ConfigView: View {
     @Bindable var controller: TunnelController
+    @Bindable var account: AccountSyncClient
     @State private var showImportSheet = false
     @State private var showCompiledJSON = false
     @State private var importURL = ""
@@ -431,6 +432,12 @@ struct ConfigView: View {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .stroke(VanePalette.line, lineWidth: 1)
                         )
+                    }
+
+                    if account.configured {
+                        AccountSyncSection(account: account)
+                    } else {
+                        AccountConnectFooter(account: account)
                     }
                 }
                 .padding(.horizontal, 20)

@@ -316,3 +316,51 @@ export interface TopologyDetourEditRequest {
   add_to_group?: string
   dry_run?: boolean
 }
+
+export interface AccountUser {
+  id: string
+  email: string
+  displayName?: string
+}
+
+export interface AccountSession {
+  id: string
+  appId: string
+  deviceId: string
+  deviceName?: string
+  platform?: string
+  lastSeenAt?: number
+  isCurrent?: boolean
+}
+
+export interface AccountPendingDevice {
+  userCode: string
+  verificationUri: string
+  expiresAt: number
+}
+
+export interface AccountStatus {
+  configured: boolean
+  serverUrl: string
+  signedIn: boolean
+  vaultUnlocked: boolean
+  syncing: boolean
+  syncPaused: boolean
+  includeSecrets: boolean
+  deviceId: string
+  deviceName: string
+  user?: AccountUser
+  session?: AccountSession
+  sessions?: AccountSession[]
+  lastSyncedAt?: number
+  lastRevision?: number
+  lastError?: string
+  authError?: string
+  pendingDevice?: AccountPendingDevice
+  syncSeq?: number
+}
+
+export interface BrowserSignInResult {
+  authorizeUrl: string
+  status: AccountStatus
+}

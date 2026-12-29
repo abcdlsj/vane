@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "note": "Canonical Songjian ID v1 cryptographic test vectors (all binary values base64url without padding)",
+  "inputs": {
+    "mvk": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+    "recoverySecret": "oKGio6SlpqeoqaqrrK2ur7CxsrM",
+    "prfOutput": "UFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm8",
+    "prfSalt": "cHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiImKi4yNjo8",
+    "ecdhSharedSecret": "wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8"
+  },
+  "appKeys": {
+    "kip": "E6lHHV98rIaaO4qBm7JT-JZJ3A0oF6lcoqjQz-Y0cF8",
+    "quiet": "OtfsK3sEj1w1jOi_X6LPo4D5HV4sZVW2GOnQ3_KqDdE",
+    "storage": "gdQ5mDSgdQuaPgGYG5ul0k5mFrJIKGkxPCj6ER9kOSU"
+  },
+  "recovery": {
+    "authVerifier": "jrYGD2FkCVUMySri5nI9ks_vLILCc36cr_LgGV5l-yU",
+    "wrapKey": "EbYwmuLfT5W8lma_xKqL2dcCLveM1wHZwJC5n3HUDk4",
+    "aad": "mvk-wrap:v1:recovery",
+    "iv": "EBESExQVFhcYGRob",
+    "ciphertext": "UiY4ICR4t48wyqEReivYsuyj4RXSr-QHn4nIj5jufZWACuz40gKYgyQpBdhTr9GE"
+  },
+  "passkeyPrf": {
+    "credentialId": "cred_demo_1",
+    "wrapKey": "S6l_0f4Wb-hRFD3eUqGRh0qh7nAHCEl2TgtwMg8FpZA",
+    "aad": "mvk-wrap:v1:passkey_prf:cred_demo_1",
+    "iv": "ICEiIyQlJicoKSor",
+    "ciphertext": "K4Bp1yM531E0lOYAPaYUD19rYe3nB-TauOmoWtGb2qifB-EuQ8APBXYMPtZASv93"
+  },
+  "configEncryption": {
+    "appId": "kip",
+    "scope": "default",
+    "revision": 1,
+    "aad": "config:v1:kip:default:1",
+    "plaintextUtf8": "{\"theme\":\"system\",\"locale\":\"zh-CN\"}",
+    "iv": "MDEyMzQ1Njc4OTo7",
+    "ciphertext": "oYfv6TSd8Ik02jq6j7cn7ZeD11LKB8EBAcLzTL8_IWNhZE-Bm0DLjrTnSg1Vu6eDPkEK"
+  },
+  "ecdhHandoff": {
+    "context": "device:ABCD2345",
+    "wrapKey": "7IPoYM0ZtOyho2H2KB4ekA7xkxtFqHJAEHlRNIpyJN4",
+    "aad": "handoff:v1:device:ABCD2345",
+    "iv": "EBESExQVFhcYGRob",
+    "ciphertext": "RDhkq203T_zy8E1fekPFeE0rGouggjFd3-vXudHbSTFe9i9E2iPAI0dthIVcNNPl"
+  }
+}

@@ -5,6 +5,12 @@ uses the `## [x.y.z]` block below as the GitHub Release body. Keep the first
 ~500 characters user-facing and self-contained — that is what the update prompt
 shows.
 
+## [Unreleased]
+
+### Added
+- **Optional E2EE account sync (`id`):** Desktop and iOS support connecting to a self-hosted `id` server (`vane/default` namespace) to end-to-end encrypt and sync Vane profiles, selected nodes/exits, and shared theme preference.
+- **Pure-local default:** Account features stay hidden when unconfigured (no Keychain reads or network calls on launch) with a subtle `Connect server…` footer in Settings / Config; Tailscale auth keys are excluded from upload by default unless explicitly opted in.
+
 ## [0.1.4] - 2026-12-26
 
 Vane 0.1.4 recovers automatically when a Wi-Fi switch or elevator disconnects and reconnects on the same address, allows host wildcards in DNS rules, drops stale status polls, and makes the iOS app follow the real tunnel state in Control Center, widgets and the power button.

@@ -53,13 +53,27 @@ export const App: React.FC = () => {
   // POST would briefly put the old TUN/proxy/node value back.
   const refreshSeqRef = useRef(0)
   const shownSeqRef = useRef(0)
+  const accountSyncSeqRef = useRef(0)
   const refresh = useCallback(async () => {
     const seq = ++refreshSeqRef.current
     try {
-      const snap = await api.status()
+      const [snap, acc] = await Promise.all([
+        api.status(),
+        api.accountStatus().catch(() => null),
+      ])
       if (seq < shownSeqRef.current) return
       shownSeqRef.current = seq
       setSnapshot(snap)
+      if (acc && typeof acc.syncSeq === 'number' && acc.syncSeq > accountSyncSeqRef.current) {
+        accountSyncSeqRef.current = acc.syncSeq
+        void api.getPrefs().then((p) => setPrefs(p)).catch(() => {})
+        void api
+          .getConfig()
+          .then((b) => {
+            if (b?.config?.scenes?.length) setScenes(b.config.scenes)
+          })
+          .catch(() => {})
+      }
     } catch {
       // keep previous snapshot on transient hiccup
     }
@@ -108,6 +122,10 @@ export const App: React.FC = () => {
   useEffect(() => {
     const syncHash = () => {
       const h = window.location.hash.replace(/^#\/?/, '')
+      if (h === 'settings') {
+        setSettingsOpen(true)
+        return
+      }
       if (h === 'topology' || h === 'traffic' || h === 'config' || h === 'doctor') {
         setTab(h)
       }
@@ -453,6 +471,10 @@ export const App: React.FC = () => {
         onToggleTUN={handleToggleTUN}
         onToggleSystemProxy={handleToggleSysProxy}
         onRefresh={() => void refresh()}
+        onAccountSynced={() => {
+          void api.getPrefs().then((p) => setPrefs(p)).catch(() => {})
+          void refresh()
+        }}
       />
     </div>
   )

@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var controller: TunnelController
+    @Bindable var account: AccountSyncClient
 
     var body: some View {
         TabView(selection: $controller.selectedTab) {
@@ -24,7 +25,7 @@ struct ContentView: View {
                 }
                 .tag(VaneTab.activity)
 
-            ConfigView(controller: controller)
+            ConfigView(controller: controller, account: account)
                 .tabItem {
                     Label(VaneTab.config.title, systemImage: VaneTab.config.symbol)
                 }

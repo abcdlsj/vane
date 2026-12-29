@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/abcdlsj/vane/frontend"
+	"github.com/abcdlsj/vane/internal/config"
 	"github.com/abcdlsj/vane/internal/daemon"
 	"github.com/abcdlsj/vane/internal/ipc"
 	"github.com/abcdlsj/vane/internal/model"
@@ -34,6 +36,10 @@ import (
 )
 
 var version = "0.1.0"
+
+// Optional build-time account server injected via -ldflags "-X main.buildAccountURL=..."
+// Empty in open-source / CI builds (Scheme 2 pure-local default).
+var buildAccountURL string
 
 //go:embed assets/tray-template@2x.png
 var trayTemplateIcon []byte
@@ -71,6 +77,7 @@ func main() {
 		trayMu           sync.Mutex
 		lastTrayImage    []byte
 		lastTrayTemplate bool
+		accSvc           *accountService
 	)
 
 	getBackend := func() (*daemon.Daemon, *ipc.Client, http.Handler, bool) {
@@ -197,6 +204,9 @@ func main() {
 			EnableTCPProbe: !demoMode,
 			OnChange: func(_ string) {
 				go updateTrayLabel()
+				if accSvc != nil {
+					accSvc.NotifyLocalChange()
+				}
 			},
 		})
 		if err != nil {
@@ -314,6 +324,44 @@ func main() {
 		upd.Start(ctx)
 	}
 
+	accountDataDir := dataDir
+	if demoMode {
+		accountDataDir = filepath.Join(os.TempDir(), fmt.Sprintf("vane-demo-account-%d", os.Getpid()))
+	} else if accountDataDir == "" {
+		if defDir, err := config.DefaultDataDir(); err == nil {
+			accountDataDir = defDir
+		}
+	}
+	var accErr error
+	accSvc, accErr = newAccountService(accountServiceConfig{
+		DataDir:        accountDataDir,
+		AppVersion:     version,
+		BuildServerURL: buildAccountURL,
+		GetBackend:     getBackend,
+		OpenBrowser: func(rawURL string) error {
+			if appRef == nil {
+				return fmt.Errorf("desktop application not ready")
+			}
+			return appRef.Browser.OpenURL(rawURL)
+		},
+		OnSynced: func(prefsChanged, _ bool) {
+			if prefsChanged {
+				go updateTrayLabel()
+			}
+		},
+	})
+	if accErr != nil {
+		log.Printf("account service disabled: %v", accErr)
+	} else if deepLink := extractDeepLinkArgs(os.Args[1:]); deepLink != "" {
+		accSvc.HandleDeepLink(ctx, deepLink)
+	}
+	defer func() {
+		accSvc.Close()
+		if demoMode && accountDataDir != "" {
+			_ = os.RemoveAll(accountDataDir)
+		}
+	}()
+
 	distFS, err := fs.Sub(frontend.Dist, "dist")
 	if err != nil {
 		log.Fatalf("embed frontend/dist: %v", err)
@@ -354,6 +402,9 @@ func main() {
 
 	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/account/"):
+			accSvc.handleHTTP(w, r)
+			return
 		case strings.HasPrefix(r.URL.Path, "/api/v1/"):
 			_, _, h, _ := getBackend()
 			if h == nil {
@@ -365,6 +416,9 @@ func main() {
 			r2 := r.Clone(r.Context())
 			r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/api")
 			h.ServeHTTP(w, r2)
+			if isAccountSyncTriggerPath(r.URL.Path, r.Method) {
+				accSvc.NotifyLocalChange()
+			}
 			return
 		case r.URL.Path == "/api/tun-service" && r.Method == http.MethodGet:
 			_, _, _, isExt := getBackend()
@@ -625,7 +679,11 @@ func main() {
 	if !demoMode {
 		appOpts.SingleInstance = &application.SingleInstanceOptions{
 			UniqueID: "com.abcdlsj.vane",
-			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
+			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				if deepLink := extractDeepLinkArgs(data.Args); deepLink != "" && accSvc.HandleDeepLink(ctx, deepLink) {
+					openMainWindow("settings")
+					return
+				}
 				openMainWindow("")
 			},
 		}
@@ -773,6 +831,13 @@ func main() {
 	})
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
 		showAndActivateWindow(mainWin, ensureWebView, 120*time.Millisecond)
+	})
+	app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(e *application.ApplicationEvent) {
+		if e != nil && e.Context() != nil {
+			if accSvc.HandleDeepLink(ctx, e.Context().URL()) {
+				openMainWindow("settings")
+			}
+		}
 	})
 
 	if err := app.Run(); err != nil {

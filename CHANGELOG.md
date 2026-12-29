@@ -5,7 +5,7 @@ uses the `## [x.y.z]` block below as the GitHub Release body. Keep the first
 ~500 characters user-facing and self-contained — that is what the update prompt
 shows.
 
-## [Unreleased]
+## [0.1.5] - 2026-12-29
 
 ### Added
 - **Optional E2EE account sync (`id`):** Desktop and iOS support connecting to a self-hosted `id` server (`vane/default` namespace) to end-to-end encrypt and sync Vane profiles, selected nodes/exits, and shared theme preference.
